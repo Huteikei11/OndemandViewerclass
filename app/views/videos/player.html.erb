@@ -1,3 +1,10 @@
+<%# 本ページのスクリプトはトップレベル宣言と問題データを含み、Turbo の画面遷移では再実行できない。
+    （2回目の訪問で「already been declared」となり、前の動画の問題データのまま動いてしまう）
+    そのため、プレイヤーへの遷移は常にページ全体を読み直す。 %>
+<% content_for :head do %>
+  <meta name="turbo-visit-control" content="reload">
+  <meta name="turbo-cache-control" content="no-cache">
+<% end %>
 <div class="video-player-container">
   <div class="video-section">
     <% if @video.video_file.attached? %>
@@ -369,6 +376,12 @@
           <% end %>
         </div>
         
+        <!-- 問題時刻に到達したら表示。押すまで問題文は見せない（反応時間の計測用） -->
+        <div class="question-prompt" id="question-prompt" style="display: none;">
+          <p class="question-prompt-text">問題があります</p>
+          <button type="button" class="btn btn-warning btn-lg" id="question-reveal-btn">問題を表示</button>
+        </div>
+
         <div class="question-display" id="question-display" style="display: none;">
           <div class="question-text" id="question-text"></div>
           
@@ -1005,6 +1018,20 @@
     padding: 20px;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
+
+  .question-prompt {
+    background-color: #fff8e1;
+    border: 2px solid #f59e0b;
+    border-radius: 5px;
+    padding: 24px 20px;
+    text-align: center;
+  }
+
+  .question-prompt-text {
+    font-size: 18px;
+    font-weight: bold;
+    margin-bottom: 12px;
+  }
   
   .question-text {
     font-size: 18px;
@@ -1244,6 +1271,104 @@
 // 管理者権限フラグ
 const isAdmin = <%= current_user&.admin? ? 'true' : 'false' %>;
 console.log('管理者権限:', isAdmin);
+
+// ===== 視線データ記録（動画の編集画面で「視線データを記録する」がオンの場合のみ） =====
+// concentrationTracker の値を200msごとにサンプリングし、5秒ごとにサーバーへ一括送信する
+const RECORD_GAZE = <%= @video.record_gaze? ? 'true' : 'false' %>;
+if (RECORD_GAZE) {
+  (function() {
+    if (window.__gazeRecorder) window.__gazeRecorder.stop(); // Turbo 再訪時の二重起動防止
+
+    const SAMPLE_MS  = 200;
+    const FLUSH_MS   = 5000;
+    const BATCH_MAX  = 2000;
+    const BUFFER_MAX = 3000; // セッションID確定前に溜めておける上限（約10分）
+    const url = '/videos/<%= @video.id %>/management/gaze_samples';
+    let buffer  = [];
+    let sending = false;
+
+    function currentSessionId() {
+      const v = document.getElementById('video-player');
+      return (v && v.dataset.sessionId) ? v.dataset.sessionId : null;
+    }
+    function csrfToken() {
+      const m = document.querySelector('meta[name="csrf-token"]');
+      return m ? m.content : '';
+    }
+    function round(v, d) { return (typeof v === 'number' && isFinite(v)) ? +v.toFixed(d) : null; }
+
+    function sample() {
+      const t = window.concentrationTracker;
+      if (!t || !t.sessionStartTime || document.hidden) return;
+      const now   = Date.now();
+      const video = document.getElementById('video-player');
+      const vel   = t.gazeVelocity || { x: null, y: null };
+      buffer.push({
+        t:  now,
+        se: round((now - t.sessionStartTime) / 1000 + (t.elapsedOffset || 0), 3),
+        vt: video ? round(video.currentTime, 3) : null,
+        gx: round(t.gazeX, 3),
+        gy: round(t.gazeY, 3),
+        vx: round(vel.x, 3),
+        vy: round(vel.y, 3),
+        cs: round(t.displayScore, 2),
+        fd: !!(t.lastFaceDetectedTime && now - t.lastFaceDetectedTime < 300),
+        vs: t.videoState || null
+      });
+      if (buffer.length > BUFFER_MAX) buffer = buffer.slice(-BUFFER_MAX);
+    }
+
+    function flush() {
+      const sid = currentSessionId();
+      if (!sid || sending || buffer.length === 0) return;
+      const batch = buffer.splice(0, BATCH_MAX);
+      sending = true;
+      fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrfToken() },
+        body: JSON.stringify({ session_id: sid, samples: batch })
+      }).then(function(r) {
+        // 4xx は再送しても通らないので破棄、5xx・通信エラーは戻して再送
+        if (r.status >= 500) throw new Error('HTTP ' + r.status);
+        if (!r.ok) console.warn('[視線記録] 送信が拒否されました:', r.status);
+      }).catch(function(e) {
+        console.warn('[視線記録] 送信失敗。次回再送します:', e);
+        buffer = batch.concat(buffer).slice(-BUFFER_MAX);
+      }).finally(function() { sending = false; });
+    }
+
+    function flushOnExit() {
+      const sid = currentSessionId();
+      if (!sid || buffer.length === 0 || !navigator.sendBeacon) return;
+      const fd = new FormData();
+      fd.append('authenticity_token', csrfToken());
+      fd.append('session_id', sid);
+      fd.append('samples', JSON.stringify(buffer.splice(0, BATCH_MAX)));
+      navigator.sendBeacon(url, fd);
+    }
+
+    const sampleTimer = setInterval(sample, SAMPLE_MS);
+    const flushTimer  = setInterval(flush, FLUSH_MS);
+    // Turbo でページを離れるときは pagehide が発生しないので、ここで残りを送って止める
+    function stopOnTurboVisit() {
+      flushOnExit();
+      window.__gazeRecorder.stop();
+    }
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('turbo:before-visit', stopOnTurboVisit);
+
+    window.__gazeRecorder = {
+      stop: function() {
+        clearInterval(sampleTimer);
+        clearInterval(flushTimer);
+        window.removeEventListener('pagehide', flushOnExit);
+        document.removeEventListener('turbo:before-visit', stopOnTurboVisit);
+      }
+    };
+    console.log('[視線記録] 有効: ' + SAMPLE_MS + 'msごとに記録します');
+  })();
+}
 
 // 初回アクセス時のみ自動リロード
 if (!sessionStorage.getItem('videoPageLoaded')) {
@@ -5088,6 +5213,8 @@ function initializeVideoPlayer() {
   
   const waitingMessage = document.getElementById('waiting-message');
   const questionDisplay = document.getElementById('question-display');
+  const questionPrompt = document.getElementById('question-prompt');
+  const questionRevealBtn = document.getElementById('question-reveal-btn');
   const questionText = document.getElementById('question-text');
   const questionIndicator = document.getElementById('question-indicator');
   
@@ -5122,6 +5249,11 @@ function initializeVideoPlayer() {
   let questionStartTime = null; // 質問表示開始時間を記録
   let lastShownQuestionId = null; // 最後に表示した問題ID（連続表示防止用）
   let lastQuestionCloseTime = 0; // 最後に問題を閉じた時刻
+  // 動画の編集画面の設定。true: 「問題を表示」ボタン方式 / false: 従来どおり即表示
+  const QUESTION_REVEAL_MODE = <%= @video.question_reveal_button? ? 'true' : 'false' %>;
+  let pendingQuestion = null;     // 問題時刻に到達し「問題を表示」ボタン待ちの問題
+  let questionReadyTime = null;   // 問題時刻に到達した（ボタンを出した）時刻
+  let questionReactionTime = null; // 問題時刻→ボタン押下までの時間（ミリ秒）
   let isCheckingQuestions = false; // checkVideoTime()の再入防止フラグ
   let upcomingQuestionNotified = {}; // 「間もなく問題」を通知済みかを管理
   let savedPlaybackPosition = 0; // エラー時の再生位置保存用
@@ -5302,6 +5434,11 @@ function initializeVideoPlayer() {
     // 再生開始時の追加チェック
     videoPlayer.addEventListener('play', function() {
       console.log('動画再生開始 - currentTime:', videoPlayer.currentTime);
+      // 「問題を表示」ボタン待ちの間は再生させない
+      if (pendingQuestion) {
+        videoPlayer.pause();
+        return;
+      }
       checkVideoTime(); // 即座にチェック（再入防止フラグで保護されている）
     });
     
@@ -5448,7 +5585,8 @@ function initializeVideoPlayer() {
           
           if (currentTime >= question.time_position && 
               currentTime <= question.time_position + 2.0 && 
-              activeQuestion === null) {
+              activeQuestion === null &&
+              pendingQuestion === null) {
             
             // 🚨 最優先：フラグを即座に設定（他の処理より前に実行）
             question.shown = true;
@@ -5467,8 +5605,12 @@ function initializeVideoPlayer() {
               clearTimeout(questionIndicatorTimeout);
             }
             try {
-              console.log('showQuestion関数を呼び出します');
-              showQuestion(question);
+              if (QUESTION_REVEAL_MODE) {
+                showQuestionPrompt(question); // 新方式: ボタン押下後に問題を表示
+              } else {
+                questionReactionTime = null;  // 従来方式: すぐに問題を表示
+                showQuestion(question);
+              }
               videoPlayer.pause();
               console.log('動画を一時停止しました');
             } catch (error) {
@@ -5501,6 +5643,50 @@ function initializeVideoPlayer() {
       return div.innerHTML;
     }
     
+    // 問題時刻に到達: 動画を止めて「問題を表示」ボタンだけを出す
+    function showQuestionPrompt(question) {
+      pendingQuestion = question;
+      questionReadyTime = Date.now();
+      questionReactionTime = null;
+
+      waitingMessage.style.display = 'none';
+      questionDisplay.style.display = 'none';
+      questionPrompt.style.display = 'block';
+
+      if (window.concentrationTracker) {
+        window.concentrationTracker.addTimestamp('question_ready', '問題出現（表示ボタン待ち）', {
+          questionId: question.id
+        });
+      }
+    }
+
+    // 「問題を表示」押下: 反応時間を記録してから問題を表示する
+    if (questionRevealBtn && !questionRevealBtn.dataset.listenerAdded) {
+      questionRevealBtn.addEventListener('click', function() {
+        const question = pendingQuestion;
+        if (!question) return;
+
+        questionReactionTime = Date.now() - questionReadyTime;
+        pendingQuestion = null;
+        questionPrompt.style.display = 'none';
+
+        if (window.concentrationTracker) {
+          window.concentrationTracker.addTimestamp('question_reveal', '問題表示ボタン押下', {
+            questionId: question.id,
+            reactionTimeMs: questionReactionTime,
+            reactionTimeS: questionReactionTime / 1000
+          });
+        }
+
+        try {
+          showQuestion(question);
+        } catch (error) {
+          console.error('問題表示中にエラーが発生しました:', error);
+        }
+      });
+      questionRevealBtn.dataset.listenerAdded = 'true';
+    }
+
     function showQuestion(question) {
       console.log('showQuestion関数開始:', question);
       
@@ -5744,8 +5930,11 @@ function initializeVideoPlayer() {
         window.concentrationTracker.addTimestamp('answer_submit', '回答送信', {
           userAnswer: userAnswer,
           optionId: optionId,
+          // responseTime は「問題を表示」押下（=問題認識）から回答送信まで
           responseTimeMs: responseTime,
-          responseTimeS: responseTime / 1000
+          responseTimeS: responseTime / 1000,
+          reactionTimeMs: questionReactionTime,
+          reactionTimeS: questionReactionTime != null ? questionReactionTime / 1000 : null
         });
       }
       
@@ -5761,6 +5950,9 @@ function initializeVideoPlayer() {
       
       // 回答時間を追加
       formData.append('user_response[response_time]', responseTime.toString());
+      if (questionReactionTime != null) {
+        formData.append('user_response[reaction_time]', questionReactionTime.toString());
+      }
       
       // CSRFトークンを取得
       const csrfToken = document.querySelector('meta[name="csrf-token"]');

@@ -2,6 +2,7 @@ class LearningSession < ApplicationRecord
   belongs_to :user
   belongs_to :video
   has_many :timestamp_events, dependent: :destroy
+  has_many :gaze_samples, dependent: :delete_all
 
   # セッショングループ
   SESSION_GROUPS = {

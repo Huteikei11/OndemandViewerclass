@@ -53,6 +53,23 @@
               <small class="text-muted d-block mt-1">各問題の回答統計</small>
             </div>
           </div>
+
+          <p class="fw-semibold mb-1 mt-3 small text-muted">視線データ（外部解析用）</p>
+          <div class="row g-2">
+            <div class="col-md-6">
+              <%= link_to video_management_export_gaze_samples_path(video_id: @video, format: :csv), class: "btn btn-info w-100", data: { turbo: false } do %>
+                <i class="bi bi-eye"></i> 視線データ（全セッション）
+              <% end %>
+              <small class="text-muted d-block mt-1">
+                視線座標・視線速度・集中度（200ms間隔）。
+                <% if @video.record_gaze? %>
+                  <span class="text-success">記録: オン</span>
+                <% else %>
+                  <span class="text-secondary">記録: オフ（動画の編集画面で切り替え）</span>
+                <% end %>
+              </small>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -99,6 +116,11 @@
         </div>
         <div class="card-body">
           <% if @question_stats.any? %>
+            <p class="small text-muted mb-2">
+              出題方式: <strong><%= @video.question_reveal_button? ? "「問題を表示」ボタン方式" : "従来方式（即表示）" %></strong>　／
+              回答時間 = 従来方式では「問題表示→回答送信」、ボタン方式では「ボタン押下→回答送信」。
+              反応時間 = 「問題時刻→ボタン押下」（ボタン方式で回答されたもののみ集計）。
+            </p>
             <div class="table-responsive">
               <table class="table table-striped">
                 <thead>
@@ -110,6 +132,7 @@
                     <th>正答数</th>
                     <th>正答率</th>
                     <th>平均回答時間</th>
+                    <th title="問題時刻 →「問題を表示」押下（ボタン方式の回答のみ）">平均反応時間</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -134,6 +157,14 @@
                         <% end %>
                       </td>
                       <td><%= stat[:average_response_time] %>秒</td>
+                      <td>
+                        <% if stat[:average_reaction_time] %>
+                          <%= stat[:average_reaction_time] %>秒
+                          <small class="text-muted">(<%= stat[:reaction_responses] %>件)</small>
+                        <% else %>
+                          -
+                        <% end %>
+                      </td>
                     </tr>
                   <% end %>
                 </tbody>
@@ -1700,6 +1731,12 @@
                               class: "btn btn-sm btn-outline-success",
                               title: "イベントタイムラインCSV",
                               data: { turbo: false } %>
+                          <% if @video.record_gaze? %>
+                            <%= link_to "👁", video_management_export_gaze_samples_path(video_id: @video, session_id: session.id, format: :csv),
+                                class: "btn btn-sm btn-outline-info",
+                                title: "視線データCSV",
+                                data: { turbo: false } %>
+                          <% end %>
                         </div>
                       </td>
                       <td>
@@ -1755,6 +1792,7 @@
                     <th>回答</th>
                     <th>正誤</th>
                     <th>回答時間</th>
+                    <th>反応時間</th>
                     <th>回答日時</th>
                   </tr>
                 </thead>
@@ -1784,6 +1822,13 @@
                       <td>
                         <% if response.response_time %>
                           <%= (response.response_time / 1000.0).round(1) %>秒
+                        <% else %>
+                          -
+                        <% end %>
+                      </td>
+                      <td>
+                        <% if response.reaction_time %>
+                          <%= (response.reaction_time / 1000.0).round(1) %>秒
                         <% else %>
                           -
                         <% end %>

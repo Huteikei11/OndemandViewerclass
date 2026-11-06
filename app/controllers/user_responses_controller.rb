@@ -10,6 +10,7 @@ class UserResponsesController < ApplicationController
     end
 
     @user_response.response_time = params[:user_response][:response_time].to_i if params[:user_response][:response_time]
+    @user_response.reaction_time = params[:user_response][:reaction_time].to_i if params[:user_response][:reaction_time].present?
 
     # Check if the answer is correct based on question type
     if @question.question_type == "true_false"

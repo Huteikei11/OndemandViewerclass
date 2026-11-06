@@ -38,7 +38,7 @@ class ViewingHistoryController < ApplicationController
     quick_response = events.where("event_type LIKE '%quick_response%' OR description LIKE '%素早い回答%'").count
     response_delay = events.where("event_type LIKE '%response_delay%' OR description LIKE '%回答遅延%'").count
     note_input = events.where("event_type LIKE '%note%' OR description LIKE '%メモ%'").count
-    question_display = events.where("event_type LIKE '%question_display%' OR description LIKE '%問題表示%'").count
+    question_display = events.where(event_type: "question_display").count
 
     # 問題回答統計
     question_ids = learning_session.video.questions.pluck(:id)

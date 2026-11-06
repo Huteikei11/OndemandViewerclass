@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_08_11_000000) do
+ActiveRecord::Schema[8.0].define(version: 2026_11_04_000001) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -37,6 +37,22 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_11_000000) do
     t.bigint "blob_id", null: false
     t.string "variation_digest", null: false
     t.index ["blob_id", "variation_digest"], name: "index_active_storage_variant_records_uniqueness", unique: true
+  end
+
+  create_table "gaze_samples", force: :cascade do |t|
+    t.integer "learning_session_id", null: false
+    t.bigint "recorded_at_ms", null: false
+    t.float "session_elapsed"
+    t.float "video_time"
+    t.float "gaze_x"
+    t.float "gaze_y"
+    t.float "velocity_x"
+    t.float "velocity_y"
+    t.float "concentration_score"
+    t.boolean "face_detected"
+    t.string "video_state"
+    t.index ["learning_session_id", "recorded_at_ms"], name: "index_gaze_samples_on_learning_session_id_and_recorded_at_ms"
+    t.index ["learning_session_id"], name: "index_gaze_samples_on_learning_session_id"
   end
 
   create_table "learning_sessions", force: :cascade do |t|
@@ -119,6 +135,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_11_000000) do
     t.integer "response_time"
     t.integer "user_id"
     t.integer "selected_option_id"
+    t.integer "reaction_time"
     t.index ["question_id"], name: "index_user_responses_on_question_id"
     t.index ["user_id"], name: "index_user_responses_on_user_id"
   end
@@ -164,11 +181,14 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_11_000000) do
     t.string "password_digest"
     t.boolean "is_private", default: false
     t.integer "duration"
+    t.boolean "record_gaze", default: false, null: false
+    t.boolean "question_reveal_button", default: false, null: false
     t.index ["creator_id"], name: "index_videos_on_creator_id"
   end
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "gaze_samples", "learning_sessions"
   add_foreign_key "learning_sessions", "users"
   add_foreign_key "learning_sessions", "videos"
   add_foreign_key "notes", "users"

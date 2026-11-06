@@ -96,6 +96,29 @@
               <small class="form-text text-muted">限定公開の場合、このパスワードが必要になります。空欄の場合は変更されません。</small>
             </div>
 
+            <div class="form-group">
+              <div class="form-check">
+                <%= form.check_box :question_reveal_button, class: "form-check-input" %>
+                <%= form.label :question_reveal_button, "「問題を表示」ボタン方式で出題する", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                オフ（従来）: 問題時刻にすぐ問題を表示し、回答時間は「問題表示→回答送信」で記録します。<br>
+                オン: 問題時刻に動画を止めてボタンを出し、「問題時刻→ボタン押下」を反応時間、
+                「ボタン押下→回答送信」を回答時間として別々に記録します。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <div class="form-check">
+                <%= form.check_box :record_gaze, class: "form-check-input" %>
+                <%= form.label :record_gaze, "視線データを記録する（外部解析用）", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                オンにすると、視聴中の視線座標・視線速度・集中度を200msごとに記録します。
+                データは分析画面から CSV でダウンロードできます。
+              </small>
+            </div>
+
             <div class="form-actions">
               <%= form.submit "保存", class: "btn btn-primary" %>
             </div>
@@ -938,7 +961,8 @@ function initializeVideoEditor() {
     });
   }
 
-  if (videoPlayer) {
+  // turbo:load は他のページでも発火するので、編集画面の要素がなければ何もしない
+  if (videoPlayer && currentTimeDisplay) {
     // 動画の読み込み完了を待つ
     videoPlayer.addEventListener('loadedmetadata', function() {
       console.log('動画メタデータ読み込み完了');

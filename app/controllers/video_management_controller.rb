@@ -1,7 +1,7 @@
 class VideoManagementController < ApplicationController
   before_action :authenticate_user!
   before_action :set_video, except: [ :delete_sessions, :get_chart_data ]
-  before_action :check_management_permission, except: [ :save_session_data, :delete_sessions, :get_chart_data ]
+  before_action :check_management_permission, except: [ :save_session_data, :save_gaze_samples, :delete_sessions, :get_chart_data ]
 
   def analytics
     @questions = @video.questions.includes(:user_responses, :options).order(:time_position)
@@ -69,13 +69,17 @@ class VideoManagementController < ApplicationController
       correct_count = responses.where(is_correct: true).count
       total_count = responses.count
       avg_time = responses.average(:response_time)
+      # 反応時間は「問題を表示」ボタン方式で回答されたものだけが持つ（従来方式は nil）
+      avg_reaction = responses.average(:reaction_time)
 
       {
         question: question,
         total_responses: total_count,
         correct_responses: correct_count,
         accuracy_rate: total_count > 0 ? (correct_count.to_f / total_count * 100).round(1) : 0,
-        average_response_time: avg_time ? (avg_time / 1000.0).round(1) : 0
+        average_response_time: avg_time ? (avg_time / 1000.0).round(1) : 0,
+        average_reaction_time: avg_reaction ? (avg_reaction / 1000.0).round(1) : nil,
+        reaction_responses: responses.where.not(reaction_time: nil).count
       }
     end
 
@@ -752,7 +756,7 @@ class VideoManagementController < ApplicationController
     quick_response = events.where("event_type LIKE '%quick_response%' OR description LIKE '%素早い回答%'").count
     response_delay = events.where("event_type LIKE '%response_delay%' OR description LIKE '%回答遅延%'").count
     note_input = events.where("event_type LIKE '%note%' OR description LIKE '%メモ%'").count
-    question_display = events.where("event_type LIKE '%question_display%' OR description LIKE '%問題表示%'").count
+    question_display = events.where(event_type: "question_display").count
 
     # 問題回答統計
     question_ids = @video.questions.pluck(:id)
@@ -1326,7 +1330,7 @@ class VideoManagementController < ApplicationController
         quick_response = events.where("event_type LIKE '%quick_response%' OR description LIKE '%素早い回答%'").count
         response_delay = events.where("event_type LIKE '%response_delay%' OR description LIKE '%回答遅延%'").count
         note_input = events.where("event_type LIKE '%note%' OR description LIKE '%メモ%'").count
-        question_display = events.where("event_type LIKE '%question_display%' OR description LIKE '%問題表示%'").count
+        question_display = events.where(event_type: "question_display").count
 
         # 問題回答統計
         question_ids = @video.questions.pluck(:id)
@@ -1555,7 +1559,8 @@ class VideoManagementController < ApplicationController
 
     csv_data = "\uFEFF" + CSV.generate(headers: true, encoding: "UTF-8") do |csv|
       csv << [
-        "問題ID", "問題内容", "表示位置(秒)", "総回答数", "正解数", "誤答数", "正解率(%)"
+        "問題ID", "問題内容", "表示位置(秒)", "総回答数", "正解数", "誤答数", "正解率(%)",
+        "平均回答時間(秒)", "平均反応時間(秒)", "反応時間の記録数"
       ]
 
       questions.each do |question|
@@ -1564,6 +1569,8 @@ class VideoManagementController < ApplicationController
         correct_count = responses.where(is_correct: true).count
         incorrect_count = responses.where(is_correct: false).count
         accuracy = total_count > 0 ? (correct_count.to_f / total_count * 100).round(1) : 0
+        avg_time     = responses.average(:response_time)
+        avg_reaction = responses.average(:reaction_time)
 
         csv << [
           question.id,
@@ -1572,7 +1579,10 @@ class VideoManagementController < ApplicationController
           total_count,
           correct_count,
           incorrect_count,
-          accuracy
+          accuracy,
+          avg_time ? (avg_time / 1000.0).round(2) : "",
+          avg_reaction ? (avg_reaction / 1000.0).round(2) : "",
+          responses.where.not(reaction_time: nil).count
         ]
       end
     end
@@ -1901,6 +1911,70 @@ class VideoManagementController < ApplicationController
     sign = reverse.positive? ? "+" : ""
     redirect_to video_management_session_events_path(video_id: @video, session_id: @session),
       notice: "#{count}件の経過時間を #{sign}#{reverse.round(3)}秒 シフトして元に戻しました。"
+  end
+
+  # 視聴者のプレイヤーから視線サンプルを受け取る（record_gaze が有効な動画のみ）
+  GAZE_BATCH_LIMIT = 2000
+
+  def save_gaze_samples
+    return head :forbidden unless @video.record_gaze?
+
+    learning_session = current_user.learning_sessions.find_by(id: params[:session_id], video_id: @video.id)
+    return head :not_found unless learning_session
+
+    samples = params[:samples]
+    samples = JSON.parse(samples) if samples.is_a?(String)
+    samples = Array(samples).first(GAZE_BATCH_LIMIT)
+    return render json: { ok: true, saved: 0 } if samples.empty?
+
+    rows = samples.filter_map do |s|
+      s = s.respond_to?(:to_unsafe_h) ? s.to_unsafe_h : s
+      next unless s["t"].present?
+      {
+        learning_session_id: learning_session.id,
+        recorded_at_ms:      s["t"].to_i,
+        session_elapsed:     s["se"]&.to_f,
+        video_time:          s["vt"]&.to_f,
+        gaze_x:              s["gx"]&.to_f,
+        gaze_y:              s["gy"]&.to_f,
+        velocity_x:          s["vx"]&.to_f,
+        velocity_y:          s["vy"]&.to_f,
+        concentration_score: s["cs"]&.to_f,
+        face_detected:       ActiveModel::Type::Boolean.new.cast(s["fd"]),
+        video_state:         s["vs"].to_s.first(20)
+      }
+    end
+    GazeSample.insert_all(rows) if rows.any?
+
+    render json: { ok: true, saved: rows.size }
+  rescue JSON::ParserError
+    render json: { ok: false, error: "invalid samples" }, status: :unprocessable_entity
+  end
+
+  # 視線サンプルの CSV 出力（session_id 指定時はそのセッションのみ）
+  def export_gaze_samples
+    require "csv"
+
+    sessions = @video.learning_sessions.includes(:user).order(:id)
+    sessions = sessions.where(id: params[:session_id]) if params[:session_id].present?
+
+    csv_data = CSV.generate(headers: true) do |csv|
+      csv << %w[session_id user_email recorded_at_ms recorded_at session_elapsed video_time
+                gaze_x gaze_y velocity_x velocity_y concentration_score face_detected video_state]
+      sessions.each do |ls|
+        email = ls.user&.email
+        ls.gaze_samples.order(:recorded_at_ms)
+          .pluck(:recorded_at_ms, :session_elapsed, :video_time, :gaze_x, :gaze_y,
+                 :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state)
+          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs|
+            csv << [ ls.id, email, t, Time.at(t / 1000.0).in_time_zone.iso8601(3),
+                     se, vt, gx, gy, vx, vy, cs, fd, vs ]
+          end
+      end
+    end
+
+    suffix = params[:session_id].present? ? "session_#{params[:session_id]}" : "video_#{@video.id}"
+    send_data "﻿" + csv_data, filename: "gaze_#{suffix}_#{Time.current.strftime('%Y%m%d')}.csv", type: "text/csv; charset=utf-8"
   end
 
   private
