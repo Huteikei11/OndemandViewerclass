@@ -19,6 +19,7 @@
         <button type="button" class="btn btn-primary btn-lg" id="gaze-calib-start" disabled>開始</button>
         <button type="button" class="btn btn-outline-secondary" id="gaze-calib-skip">スキップ</button>
       </div>
+      <button type="button" class="btn btn-link btn-sm mt-2" id="gaze-calib-live" style="display:none;">視線の位置を確認する</button>
     </div>
     <div class="gaze-calib-target" id="gaze-calib-target" style="display:none;">
       <div class="gaze-calib-ring" id="gaze-calib-ring"></div>
@@ -366,6 +367,9 @@
             <span id="gaze-calib-status-text">視線キャリブレーション: 未実施</span>
             <% if current_user&.admin? %>
               <span class="gaze-region-badge" id="gaze-region-badge" title="現在見ている領域（管理者のみ表示）">-</span>
+              <label class="gaze-pointer-toggle" title="推定した注視点を画面に重ねて表示（管理者のみ）">
+                <input type="checkbox" id="gaze-pointer-toggle"> 視線ポインタ
+              </label>
             <% end %>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="gaze-calib-redo">キャリブレーション</button>
           </span>
@@ -1116,6 +1120,59 @@
     font-size: 0.85rem;
     color: #52514e;
   }
+  /* 推定した注視点の表示（キャリブレーション後の確認と、管理者向けの視聴中ポインタ） */
+  .gaze-live-layer { position: absolute; inset: 0; display: none; }
+  .gaze-live-line { position: absolute; background: #c9c8c2; }
+  .gaze-live-center {
+    position: absolute;
+    border: 1px solid #c9c8c2;
+    background: #f8f9fa;
+  }
+  .gaze-live-region-label {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    font-size: 0.85rem;
+    color: #8a8984;
+    pointer-events: none;
+  }
+  .gaze-live-region-label.is-active { color: #0b0b0b; font-weight: 700; }
+  .gaze-live-bar {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    font-size: 0.95rem;
+    z-index: 1;
+  }
+  .gaze-live-dot,
+  .gaze-pointer {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    border-radius: 50%;
+    background: #2a78d6;
+    box-shadow: 0 0 0 3px #fff, 0 0 0 4px rgba(0, 0, 0, 0.25);
+    transition: transform 100ms linear;
+    pointer-events: none;
+    display: none;
+  }
+  .gaze-live-dot { position: absolute; }
+  .gaze-pointer { z-index: 2500; opacity: 0.85; }
+  /* 画面外と判定したときは、画面の縁に白抜きの点で出す */
+  .gaze-live-dot.is-off,
+  .gaze-pointer.is-off { background: #fff; box-shadow: 0 0 0 3px #2a78d6; }
+  .gaze-pointer-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0; cursor: pointer; }
+
   .gaze-region-badge {
     display: inline-block;
     min-width: 6.5em;
@@ -1576,12 +1633,15 @@ if (GAZE_CALIBRATION) {
     const statusTxt  = document.getElementById('gaze-calib-status-text');
     const badge      = document.getElementById('gaze-region-badge');
     const redoBtn    = document.getElementById('gaze-calib-redo');
+    const liveBtn    = document.getElementById('gaze-calib-live');
+    const pointerToggle = document.getElementById('gaze-pointer-toggle');
     if (!overlay) return;
 
     let model = null;
     let recent = [];
     let currentRegion = null;
     let currentPosture = null;
+    let currentPos = null;             // 推定した画面上の位置 { u, v }
     let postureHistory = [];           // { t, shift } 直近 POSTURE_WINDOW_MS 分
     let running = false;
     let cameraTimer = null;
@@ -1766,11 +1826,12 @@ if (GAZE_CALIBRATION) {
     const regionFrame = { time: null };
     function updateRegion() {
       const t = tracker();
-      if (!model || !t || running) { currentRegion = null; currentPosture = null; return; }
+      if (!model || !t || running) { currentRegion = null; currentPosture = null; currentPos = null; renderLive(); return; }
       if (!faceVisible(t)) {
         recent = [];
         currentRegion = 'no_face';
         currentPosture = null;
+        currentPos = null;
       } else {
         const f = readFeatures(t, regionFrame);
         if (f && !isBlink(f, model.ref.open)) { // まばたき中は直前の判定を保つ
@@ -1779,7 +1840,8 @@ if (GAZE_CALIBRATION) {
         }
         if (recent.length) {
           const f = medianOf(recent, ALL_KEYS);
-          currentRegion = regionOf(predict(model, f));
+          currentPos = predict(model, f);
+          currentRegion = regionOf(currentPos);
           currentPosture = postureOf(model, f);
           if (currentPosture) {
             const now = Date.now();
@@ -1789,6 +1851,107 @@ if (GAZE_CALIBRATION) {
         }
       }
       if (badge) badge.textContent = LABELS[currentRegion] || '-';
+      renderLive();
+    }
+
+    // ---- 推定した注視点の表示 ----
+    // 確認画面: キャリブレーション後に、領域の境目と注視点を画面いっぱいに出す
+    // 視聴中ポインタ: 管理者が「視線ポインタ」をオンにしたとき、ページの上に点を重ねる
+    let liveLayer = null, liveDot = null, liveText = null, liveLabels = {};
+    let pointer = null;
+    let pointerOn = false;
+    try { pointerOn = sessionStorage.getItem('gazePointerOn') === '1'; } catch (e) {}
+
+    function buildLiveLayer() {
+      liveLayer = document.createElement('div');
+      liveLayer.className = 'gaze-live-layer';
+      const add = (cls, parent) => { const el = document.createElement('div'); el.className = cls; (parent || liveLayer).appendChild(el); return el; };
+      liveLayer.vLine = add('gaze-live-line');
+      liveLayer.hLine = add('gaze-live-line');
+      liveLayer.centerBox = add('gaze-live-center');
+      ['center', 'top_left', 'top_right', 'bottom_left', 'bottom_right'].forEach(code => {
+        const el = add('gaze-live-region-label');
+        el.textContent = LABELS[code];
+        liveLabels[code] = el;
+      });
+      const bar = add('gaze-live-bar');
+      liveText = document.createElement('span');
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'btn btn-sm btn-primary';
+      close.textContent = '確認を終える';
+      close.onclick = hideLive;
+      bar.appendChild(liveText);
+      bar.appendChild(close);
+      liveDot = add('gaze-live-dot');
+      overlay.appendChild(liveLayer);
+      window.addEventListener('resize', layoutLive);
+    }
+
+    // 境目の線とラベルを、判定と同じ基準（中央の範囲 CENTER_ZONE、上下左右の境目 0）で置く
+    function layoutLive() {
+      if (!liveLayer) return;
+      const w = window.innerWidth, h = window.innerHeight;
+      Object.assign(liveLayer.vLine.style, { left: (w / 2) + 'px', top: '0', width: '1px', height: h + 'px' });
+      Object.assign(liveLayer.hLine.style, { left: '0', top: (h / 2) + 'px', width: w + 'px', height: '1px' });
+      Object.assign(liveLayer.centerBox.style, {
+        left: (w / 2 * (1 - CENTER_ZONE)) + 'px', top: (h / 2 * (1 - CENTER_ZONE)) + 'px',
+        width: (w * CENTER_ZONE) + 'px', height: (h * CENTER_ZONE) + 'px'
+      });
+      const at = (el, u, v) => { el.style.left = (w / 2 * (1 + u)) + 'px'; el.style.top = (h / 2 * (1 + v)) + 'px'; };
+      at(liveLabels.center, 0, 0);
+      at(liveLabels.top_left, -0.68, -0.68);
+      at(liveLabels.top_right, 0.68, -0.68);
+      at(liveLabels.bottom_left, -0.68, 0.68);
+      at(liveLabels.bottom_right, 0.68, 0.68);
+    }
+
+    // 画面上の位置に点を置く。画面外の判定は縁に白抜きで出す
+    function placeDot(el) {
+      if (!currentPos) { el.style.display = 'none'; return; }
+      const w = window.innerWidth, h = window.innerHeight, r = 14;
+      const x = Math.min(w - r, Math.max(r, w / 2 * (1 + currentPos.u)));
+      const y = Math.min(h - r, Math.max(r, h / 2 * (1 + currentPos.v)));
+      el.style.display = 'block';
+      el.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+      el.classList.toggle('is-off', !!currentRegion && currentRegion.indexOf('off_') === 0);
+    }
+
+    function renderLive() {
+      if (liveLayer && liveLayer.style.display === 'block') {
+        placeDot(liveDot);
+        liveText.textContent = '判定: ' + (LABELS[currentRegion] || '-');
+        Object.keys(liveLabels).forEach(code => liveLabels[code].classList.toggle('is-active', code === currentRegion));
+      }
+      if (pointer) {
+        if (pointerOn && overlay.style.display !== 'block') placeDot(pointer);
+        else pointer.style.display = 'none';
+      }
+    }
+
+    function showLive() {
+      if (!liveLayer) buildLiveLayer();
+      layoutLive();
+      panel.style.display = 'none';
+      liveLayer.style.display = 'block';
+      renderLive();
+    }
+
+    function hideLive() {
+      if (liveLayer) liveLayer.style.display = 'none';
+      panel.style.display = 'block';
+    }
+
+    if (pointerToggle) {
+      pointer = document.createElement('div');
+      pointer.className = 'gaze-pointer';
+      document.body.appendChild(pointer);
+      pointerToggle.checked = pointerOn;
+      pointerToggle.addEventListener('change', function() {
+        pointerOn = pointerToggle.checked;
+        try { sessionStorage.setItem('gazePointerOn', pointerOn ? '1' : '0'); } catch (e) {}
+        renderLive();
+      });
     }
 
     // ---- キャリブレーション画面 ----
@@ -1877,8 +2040,10 @@ if (GAZE_CALIBRATION) {
       }
     }
 
-    function showPanel(html, primary, secondary, needCamera) {
+    function showPanel(html, primary, secondary, needCamera, withLive) {
+      if (liveLayer) liveLayer.style.display = 'none';
       panel.style.display = 'block';
+      liveBtn.style.display = withLive && model ? 'inline-block' : 'none';
       intro.innerHTML = html;
       requireCamera = needCamera;
       cameraMsg.style.display = needCamera ? 'block' : 'none';
@@ -1980,10 +2145,10 @@ if (GAZE_CALIBRATION) {
                       '（平均のずれ: 画面サイズの約' + Math.round(meanError / 2 * 100) + '%）。';
       if (model.quality === 'good') {
         showPanel('キャリブレーションが完了しました。<br>' + summary,
-                  { label: '動画へ進む', action: closeOverlay }, { label: 'やり直す', action: runCalibration }, false);
+                  { label: '動画へ進む', action: closeOverlay }, { label: 'やり直す', action: runCalibration }, false, true);
       } else {
         showPanel(summary + '<br>やり直すと精度が上がる場合があります。顔の位置を変えずに、点を目でしっかり追ってください。',
-                  { label: 'やり直す', action: runCalibration }, { label: 'このまま動画へ', action: closeOverlay }, true);
+                  { label: 'やり直す', action: runCalibration }, { label: 'このまま動画へ', action: closeOverlay }, true, true);
       }
     }
 
@@ -2113,6 +2278,7 @@ if (GAZE_CALIBRATION) {
     }
 
     intro.dataset.original = intro.innerHTML;
+    liveBtn.addEventListener('click', showLive);
     if (redoBtn) redoBtn.addEventListener('click', openOverlay);
 
     // 同じタブで最近キャリブレーション済みなら使い回す
@@ -2128,6 +2294,7 @@ if (GAZE_CALIBRATION) {
     window.gazeRegion = {
       current: function() { return currentRegion; },
       posture: function() { return currentPosture; },
+      position: function() { return currentPos; },
       label: function(code) { return LABELS[code] || null; },
       isCalibrated: function() { return !!model; },
       isBusy: function() { return overlay.style.display === 'block'; },
