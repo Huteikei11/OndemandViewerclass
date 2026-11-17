@@ -1422,9 +1422,17 @@ if (RECORD_GAZE) {
         cs: round(t.displayScore, 2),
         fd: !!(t.lastFaceDetectedTime && now - t.lastFaceDetectedTime < 300),
         vs: t.videoState || null,
-        rg: window.gazeRegion ? window.gazeRegion.current() : null
+        rg: window.gazeRegion ? window.gazeRegion.current() : null,
+        ...postureFields()
       });
       if (buffer.length > BUFFER_MAX) buffer = buffer.slice(-BUFFER_MAX);
+    }
+
+    // キャリブレーション時からの姿勢のずれ（未キャリブレーション・顔未検出のときは空）
+    function postureFields() {
+      const p = window.gazeRegion && window.gazeRegion.posture ? window.gazeRegion.posture() : null;
+      if (!p) return {};
+      return { ps: round(p.shift, 3), dr: round(p.distanceRatio, 3), hs: round(p.headShiftCm, 2), hr: round(p.rollDeg, 2) };
     }
 
     function flush() {
@@ -1489,12 +1497,13 @@ if (RECORD_GAZE) {
 //   - 頭の位置と距離: キャリブレーション時からのずれを、両目の間隔（約6.3cm）を物差しにして補正する
 // 作った式は検証用の4点で確かめてから使う。
 const GAZE_CALIBRATION = <%= @video.gaze_calibration? ? 'true' : 'false' %>;
+const GAZE_RECALIBRATE_ON_QUESTION = <%= @video.gaze_recalibrate_on_question? ? 'true' : 'false' %>;
 if (GAZE_CALIBRATION) {
   (function() {
     if (window.__gazeRegionTimer) clearInterval(window.__gazeRegionTimer);
 
     const STORAGE_KEY = 'gazeCalibration_<%= @video.id %>';
-    const MODEL_VERSION = 3;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
+    const MODEL_VERSION = 4;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
     const STORAGE_MAX_AGE_MS = 30 * 60 * 1000; // 同じタブで30分以内なら再キャリブレーションを省略
     const DOT_INSET_PX = 48;           // 端の点を画面の縁からどれだけ内側に置くか
     const MIN_SETTLE_MS = 500;         // 点が出てから最低限待つ時間
@@ -1524,6 +1533,11 @@ if (GAZE_CALIBRATION) {
     const FEATURE_KEYS = ['eh', 'ev', 'yaw', 'pitch', 'open'];
     const POSTURE_TOLERANCE = 0.08;    // 両目の間隔が中央値からこれ以上ずれた点は姿勢が変わったとみなして測り直す
     const MAX_REMEASURE = 2;
+    // 視聴中の姿勢のずれ。各項目をこの値で割った最大値を posture_shift とし、1以上を「大きい」とする
+    const POSTURE_LIMITS = { distance: 0.10, shiftCm: 5, rollDeg: 10 };
+    const POSTURE_WINDOW_MS = 3000;    // 出題時の判定に使う直近の時間（一瞬の動きでは再キャリブレーションしない）
+    const QUICK_POINTS = 5;            // 簡易キャリブレーションで測る点（POINTS の先頭: 中央と四隅）
+    const RECAL_PRIOR = 3.0;           // 簡易キャリブレーションで元の式からどれだけ離れにくくするか
 
     const LABELS = {
       center: '画面中央', top_left: '左上', top_right: '右上', bottom_left: '左下', bottom_right: '右下',
@@ -1567,6 +1581,8 @@ if (GAZE_CALIBRATION) {
     let model = null;
     let recent = [];
     let currentRegion = null;
+    let currentPosture = null;
+    let postureHistory = [];           // { t, shift } 直近 POSTURE_WINDOW_MS 分
     let running = false;
     let cameraTimer = null;
     let requireCamera = true;
@@ -1584,7 +1600,7 @@ if (GAZE_CALIBRATION) {
       keys.forEach(k => { out[k] = median(list.map(f => f[k])); });
       return out;
     };
-    const ALL_KEYS = ['eh', 'ev', 'yaw', 'pitch', 'hx', 'hy', 'iod', 'open'];
+    const ALL_KEYS = ['eh', 'ev', 'yaw', 'pitch', 'hx', 'hy', 'iod', 'open', 'roll'];
 
     // ---- 特徴量 ----
     function eyeFeature(P, cornerA, cornerB, iris, lidUp, lidDown) {
@@ -1636,7 +1652,9 @@ if (GAZE_CALIBRATION) {
         hx: -((e1.cx + e2.cx) / 2 - W / 2) * cmPerPx,
         hy: ((e1.cy + e2.cy) / 2 - H / 2) * cmPerPx,
         iod: iod,
-        open: (e1.open + e2.open) / 2
+        open: (e1.open + e2.open) / 2,
+        // 首の傾き: 両目尻を結ぶ線の角度（度、画像上で時計回りが正）
+        roll: Math.atan2(r2.y - r1.y, r2.x - r1.x) * 180 / Math.PI
       };
     }
 
@@ -1660,11 +1678,13 @@ if (GAZE_CALIBRATION) {
       return M.map((row, i) => row[n] / row[i]);
     }
 
-    // 標準化した特徴量 + 切片 でリッジ回帰（切片には正則化をかけない）
-    function fitAxis(rows, targets) {
+    // 標準化した特徴量 + 切片 でリッジ回帰（切片には正則化をかけない）。
+    // prior を渡すと、0 ではなく prior の重みに近づける（簡易キャリブレーションで元の式を土台にするため）
+    function fitAxis(rows, targets, prior, strength) {
       const n = rows[0].length + 1;
-      const A = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r === c && r < n - 1) ? RIDGE : 0));
-      const b = new Array(n).fill(0);
+      const lambda = prior ? strength : RIDGE;
+      const A = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r === c && r < n - 1) ? lambda : 0));
+      const b = Array.from({ length: n }, (_, r) => (prior && r < n - 1) ? lambda * prior[r] : 0);
       rows.forEach((row, i) => {
         const x = row.concat([1]);
         for (let r = 0; r < n; r++) {
@@ -1695,7 +1715,8 @@ if (GAZE_CALIBRATION) {
         hx: median(measured.map(p => p.f.hx)),
         hy: median(measured.map(p => p.f.hy)),
         iod: median(measured.map(p => p.f.iod)),
-        open: median(measured.map(p => p.f.open))
+        open: median(measured.map(p => p.f.open)),
+        roll: median(measured.map(p => p.f.roll))
       };
       m.halfScreenCm = { w: viewport.w / 2 / CSS_PX_PER_CM, h: viewport.h / 2 / CSS_PX_PER_CM };
       return m;
@@ -1718,6 +1739,19 @@ if (GAZE_CALIBRATION) {
       return { u: u, v: v };
     }
 
+    // キャリブレーション時（ref）からの姿勢のずれ。顔の左右・上下の向きは「見ている方向」なので含めない
+    function postureOf(m, f) {
+      if (!m.ref || m.ref.roll == null) return null;
+      const distanceRatio = m.ref.iod / f.iod;            // 1 = 同じ距離、1未満 = 近づいた
+      const headShiftCm = Math.hypot(f.hx - m.ref.hx, f.hy - m.ref.hy);
+      let rollDeg = f.roll - m.ref.roll;
+      rollDeg = ((rollDeg + 540) % 360) - 180;
+      const shift = Math.max(Math.abs(distanceRatio - 1) / POSTURE_LIMITS.distance,
+                             headShiftCm / POSTURE_LIMITS.shiftCm,
+                             Math.abs(rollDeg) / POSTURE_LIMITS.rollDeg);
+      return { shift: shift, distanceRatio: distanceRatio, headShiftCm: headShiftCm, rollDeg: rollDeg };
+    }
+
     function regionOf(pos) {
       const u = pos.u, v = pos.v;
       if (Math.abs(u) > OFF_SCREEN || Math.abs(v) > OFF_SCREEN) {
@@ -1732,10 +1766,11 @@ if (GAZE_CALIBRATION) {
     const regionFrame = { time: null };
     function updateRegion() {
       const t = tracker();
-      if (!model || !t || running) { currentRegion = null; return; }
+      if (!model || !t || running) { currentRegion = null; currentPosture = null; return; }
       if (!faceVisible(t)) {
         recent = [];
         currentRegion = 'no_face';
+        currentPosture = null;
       } else {
         const f = readFeatures(t, regionFrame);
         if (f && !isBlink(f, model.ref.open)) { // まばたき中は直前の判定を保つ
@@ -1743,7 +1778,14 @@ if (GAZE_CALIBRATION) {
           if (recent.length > SMOOTHING) recent.shift();
         }
         if (recent.length) {
-          currentRegion = regionOf(predict(model, medianOf(recent, ALL_KEYS)));
+          const f = medianOf(recent, ALL_KEYS);
+          currentRegion = regionOf(predict(model, f));
+          currentPosture = postureOf(model, f);
+          if (currentPosture) {
+            const now = Date.now();
+            postureHistory.push({ t: now, shift: currentPosture.shift });
+            postureHistory = postureHistory.filter(x => now - x.t <= POSTURE_WINDOW_MS);
+          }
         }
       }
       if (badge) badge.textContent = LABELS[currentRegion] || '-';
@@ -1945,6 +1987,95 @@ if (GAZE_CALIBRATION) {
       }
     }
 
+    // ---- 出題時の簡易キャリブレーション ----
+    let afterQuickCalibration = null;
+
+    function recentPostureShift() {
+      const now = Date.now();
+      const recentShifts = postureHistory.filter(x => now - x.t <= POSTURE_WINDOW_MS).map(x => x.shift);
+      return recentShifts.length ? median(recentShifts) : null;
+    }
+
+    function finishQuick() {
+      closeOverlay();
+      const done = afterQuickCalibration;
+      afterQuickCalibration = null;
+      if (done) done();
+    }
+
+    // 中央と四隅を測り直し、元の式を土台に重みを調整する。基準姿勢（ref）は新しい姿勢に置き換える
+    async function runQuickCalibration() {
+      if (running || !model) return;
+      running = true;
+      panel.style.display = 'none';
+      const before = { posture: recentPostureShift(), model: model };
+      const enteredFullscreen = await enterFullscreen();
+      const viewport = { w: window.innerWidth, h: window.innerHeight };
+      const blinkBaseline = [];
+      const measured = [];
+      let failed = null;
+      for (const point of POINTS.slice(0, QUICK_POINTS)) {
+        const m = await measurePoint(point, blinkBaseline);
+        if (!m) { failed = point; break; }
+        measured.push(m);
+      }
+      if (enteredFullscreen && document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch (e) {}
+      }
+      running = false;
+
+      if (failed) {
+        showPanel('「' + failed.label + '」を見ているときに顔を検出できませんでした。',
+                  { label: 'もう一度', action: runQuickCalibration }, { label: 'スキップして問題へ', action: finishQuick }, true);
+        return;
+      }
+
+      const next = JSON.parse(JSON.stringify(model));
+      const wx = fitAxis(measured.map(p => standardize(p.f, next, X_KEYS)), measured.map(p => p.u), model.wx.slice(0, -1), RECAL_PRIOR);
+      const wy = fitAxis(measured.map(p => standardize(p.f, next, Y_KEYS)), measured.map(p => p.v), model.wy.slice(0, -1), RECAL_PRIOR);
+      if (wx && wy) {
+        next.wx = wx;
+        next.wy = wy;
+        next.ref = {
+          hx: median(measured.map(p => p.f.hx)), hy: median(measured.map(p => p.f.hy)),
+          iod: median(measured.map(p => p.f.iod)), open: median(measured.map(p => p.f.open)),
+          roll: median(measured.map(p => p.f.roll))
+        };
+        next.halfScreenCm = { w: viewport.w / 2 / CSS_PX_PER_CM, h: viewport.h / 2 / CSS_PX_PER_CM };
+        next.recalibrations = (model.recalibrations || 0) + 1;
+        model = next;
+        recent = [];
+        postureHistory = [];
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
+          if (saved) { saved.model = model; saved.time = Date.now(); sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); }
+        } catch (e) {}
+        if (tracker()) {
+          tracker().addTimestamp('gaze_recalibration', '視線の再キャリブレーション（姿勢のずれ ' +
+            (before.posture != null ? before.posture.toFixed(2) : '-') + '）', {
+            recalibration: { time: Date.now(), postureShiftBefore: before.posture, refBefore: before.model.ref,
+                             model: model, points: measured, viewport: viewport }
+          });
+        }
+      }
+      finishQuick();
+    }
+
+    // 出題の直前に呼ぶ。姿勢のずれが大きければ簡易キャリブレーションを挟んでから proceed を呼ぶ
+    function maybeRecalibrate(proceed) {
+      const shift = recentPostureShift();
+      if (!GAZE_RECALIBRATE_ON_QUESTION || !model || running || shift == null || shift < 1) {
+        proceed();
+        return;
+      }
+      afterQuickCalibration = proceed;
+      overlay.style.display = 'block';
+      showPanel('キャリブレーションをしたときから、姿勢（画面との距離・頭の位置・首の傾き）が変わっています。<br>' +
+                '問題の前に、視線を合わせ直します（5点・約12秒）。',
+                { label: '合わせ直す', action: runQuickCalibration }, { label: 'スキップして問題へ', action: finishQuick }, true);
+      watchCamera();
+    }
+
     function qualityLabel(m) {
       return { good: '良好', fair: 'やや不安定', poor: '精度低め' }[m.quality] || '完了';
     }
@@ -1996,8 +2127,11 @@ if (GAZE_CALIBRATION) {
     window.__gazeRegionTimer = setInterval(updateRegion, REGION_SAMPLE_MS);
     window.gazeRegion = {
       current: function() { return currentRegion; },
+      posture: function() { return currentPosture; },
       label: function(code) { return LABELS[code] || null; },
-      isCalibrated: function() { return !!model; }
+      isCalibrated: function() { return !!model; },
+      isBusy: function() { return overlay.style.display === 'block'; },
+      maybeRecalibrate: maybeRecalibrate
     };
   })();
 }
@@ -6069,8 +6203,8 @@ function initializeVideoPlayer() {
     // 再生開始時の追加チェック
     videoPlayer.addEventListener('play', function() {
       console.log('動画再生開始 - currentTime:', videoPlayer.currentTime);
-      // 「問題を表示」ボタン待ちの間は再生させない
-      if (pendingQuestion) {
+      // 「問題を表示」ボタン待ちの間と、キャリブレーション画面を出している間は再生させない
+      if (pendingQuestion || (window.gazeRegion && window.gazeRegion.isBusy && window.gazeRegion.isBusy())) {
         videoPlayer.pause();
         return;
       }
@@ -6240,13 +6374,21 @@ function initializeVideoPlayer() {
               clearTimeout(questionIndicatorTimeout);
             }
             try {
-              if (QUESTION_REVEAL_MODE) {
-                showQuestionPrompt(question); // 新方式: ボタン押下後に問題を表示
-              } else {
-                questionReactionTime = null;  // 従来方式: すぐに問題を表示
-                showQuestion(question);
-              }
               videoPlayer.pause();
+              const presentQuestion = () => {
+                if (QUESTION_REVEAL_MODE) {
+                  showQuestionPrompt(question); // 新方式: ボタン押下後に問題を表示
+                } else {
+                  questionReactionTime = null;  // 従来方式: すぐに問題を表示
+                  showQuestion(question);
+                }
+              };
+              // 姿勢が大きく変わっていれば、出題の前に視線を合わせ直す（オプション）。反応時間はその後から測る
+              if (window.gazeRegion && window.gazeRegion.maybeRecalibrate) {
+                window.gazeRegion.maybeRecalibrate(presentQuestion);
+              } else {
+                presentQuestion();
+              }
               console.log('動画を一時停止しました');
             } catch (error) {
               console.error('問題表示中にエラーが発生しました:', error);

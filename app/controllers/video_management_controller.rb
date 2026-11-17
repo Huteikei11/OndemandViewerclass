@@ -1945,7 +1945,11 @@ class VideoManagementController < ApplicationController
         concentration_score: s["cs"]&.to_f,
         face_detected:       ActiveModel::Type::Boolean.new.cast(s["fd"]),
         video_state:         s["vs"].to_s.first(20),
-        gaze_region:         GAZE_REGIONS.key?(s["rg"]) ? s["rg"] : nil
+        gaze_region:         GAZE_REGIONS.key?(s["rg"]) ? s["rg"] : nil,
+        posture_shift:       s["ps"]&.to_f,
+        distance_ratio:      s["dr"]&.to_f,
+        head_shift_cm:       s["hs"]&.to_f,
+        head_roll_deg:       s["hr"]&.to_f
       }
     end
     GazeSample.insert_all(rows) if rows.any?
@@ -1959,7 +1963,8 @@ class VideoManagementController < ApplicationController
     "question_ready"   => "問題出現",
     "question_display" => "問題表示",
     "question_reveal"  => "「問題を表示」押下",
-    "answer_submit"    => "回答送信"
+    "answer_submit"    => "回答送信",
+    "gaze_recalibration" => "再キャリブレーション"
   }.freeze
 
   # セッション別の視線グラフ用データ。
@@ -1967,12 +1972,12 @@ class VideoManagementController < ApplicationController
   def session_gaze
     learning_session = @video.learning_sessions.find(params[:session_id])
     rows = learning_session.gaze_samples.order(:recorded_at_ms)
-             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected, :gaze_region)
+             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected, :gaze_region, :posture_shift)
     return render json: { samples: [], events: [], regions: GAZE_REGIONS } if rows.empty?
 
     start_ms = rows.first[0]
-    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face, rg|
-      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0, rg ]
+    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face, rg, ps|
+      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0, rg, ps&.round(2) ]
     end
 
     events = learning_session.timestamp_events.where(event_type: GAZE_CHART_EVENTS.keys).order(:timestamp).to_a
@@ -2011,15 +2016,16 @@ class VideoManagementController < ApplicationController
     csv_data = CSV.generate(headers: true) do |csv|
       csv << %w[session_id user_email recorded_at_ms recorded_at session_elapsed video_time
                 gaze_x gaze_y velocity_x velocity_y concentration_score face_detected video_state
-                gaze_region gaze_region_label]
+                gaze_region gaze_region_label posture_shift distance_ratio head_shift_cm head_roll_deg]
       sessions.each do |ls|
         email = ls.user&.email
         ls.gaze_samples.order(:recorded_at_ms)
           .pluck(:recorded_at_ms, :session_elapsed, :video_time, :gaze_x, :gaze_y,
-                 :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state, :gaze_region)
-          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs, rg|
+                 :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state, :gaze_region,
+                 :posture_shift, :distance_ratio, :head_shift_cm, :head_roll_deg)
+          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs, rg, ps, dr, hs, hr|
             csv << [ ls.id, email, t, Time.at(t / 1000.0).in_time_zone.iso8601(3),
-                     se, vt, gx, gy, vx, vy, cs, fd, vs, rg, GAZE_REGIONS[rg] ]
+                     se, vt, gx, gy, vx, vy, cs, fd, vs, rg, GAZE_REGIONS[rg], ps, dr, hs, hr ]
           end
       end
     end

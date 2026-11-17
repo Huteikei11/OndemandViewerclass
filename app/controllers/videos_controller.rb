@@ -296,6 +296,6 @@ class VideosController < ApplicationController
   end
 
   def video_params
-    params.require(:video).permit(:title, :description, :video_file, :pdf_file, :password, :is_private, :duration, :record_gaze, :question_reveal_button, :gaze_calibration)
+    params.require(:video).permit(:title, :description, :video_file, :pdf_file, :password, :is_private, :duration, :record_gaze, :question_reveal_button, :gaze_calibration, :gaze_recalibrate_on_question)
   end
 end

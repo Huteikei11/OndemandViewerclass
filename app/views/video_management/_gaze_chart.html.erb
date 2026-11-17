@@ -62,7 +62,7 @@
 (function() {
   var GAP_SECONDS = 1.5; // サンプル間隔がこれを超えたら線を切る
   var COLORS = { x: '#2a78d6', y: '#eb6834', text: '#52514e', grid: '#e7e6e2', marker: '#52514e' };
-  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [] };
+  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [], gaze_recalibration: [10, 3, 2, 3] };
   var dataUrl = '<%= video_management_session_gaze_path(video_id: @video, session_id: "PLACEHOLDER") %>';
   var csvUrl  = '<%= video_management_export_gaze_samples_path(video_id: @video, format: :csv) %>';
   var charts  = [];
@@ -281,6 +281,12 @@
       [ (withFace.length * 100 / samples.length).toFixed(1) + '%', '顔検出率' ],
       [ meanAbs('vx').toFixed(1) + ' / ' + meanAbs('vy').toFixed(1), '平均速度の大きさ X / Y（px/秒）' ]
     ];
+    // 姿勢のずれ（キャリブレーション時から距離10%・平行移動5cm・首の傾き10°のどれかを超えた時間の割合）
+    var withPosture = samples.filter(function(s) { return s.ps != null; });
+    if (withPosture.length) {
+      var large = withPosture.filter(function(s) { return s.ps >= 1; }).length;
+      items.push([ (large * 100 / withPosture.length).toFixed(1) + '%', '姿勢のずれが大きかった時間' ]);
+    }
     var el = document.getElementById('gazeChartSummary');
     el.textContent = '';
     items.forEach(function(item) {
@@ -311,7 +317,7 @@
 
   function render(data) {
     var samples = data.samples.map(function(s) {
-      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1, rg: s[7] };
+      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1, rg: s[7], ps: s[8] };
     });
     document.getElementById('gazeChartBody').style.display = 'block';
     renderSummary(samples);

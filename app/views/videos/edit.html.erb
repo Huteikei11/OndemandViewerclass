@@ -122,6 +122,17 @@
 
             <div class="form-group">
               <div class="form-check">
+                <%= form.check_box :gaze_recalibrate_on_question, class: "form-check-input" %>
+                <%= form.label :gaze_recalibrate_on_question, "問題の出題時に、姿勢が大きく変わっていれば視線を合わせ直す", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                上のキャリブレーションがオンのときに使えます。問題の時刻で、画面との距離・頭の位置・首の傾きがキャリブレーション時から大きく変わっていたら、
+                問題を出す前に5点（約12秒）の簡易キャリブレーションを行います。学習者はスキップもできます。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <div class="form-check">
                 <%= form.check_box :record_gaze, class: "form-check-input" %>
                 <%= form.label :record_gaze, "視線データを記録する（外部解析用）", class: "form-check-label" %>
               </div>
