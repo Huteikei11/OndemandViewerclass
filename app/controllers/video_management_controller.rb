@@ -1944,7 +1944,8 @@ class VideoManagementController < ApplicationController
         velocity_y:          s["vy"]&.to_f,
         concentration_score: s["cs"]&.to_f,
         face_detected:       ActiveModel::Type::Boolean.new.cast(s["fd"]),
-        video_state:         s["vs"].to_s.first(20)
+        video_state:         s["vs"].to_s.first(20),
+        gaze_region:         GAZE_REGIONS.key?(s["rg"]) ? s["rg"] : nil
       }
     end
     GazeSample.insert_all(rows) if rows.any?
@@ -1966,12 +1967,12 @@ class VideoManagementController < ApplicationController
   def session_gaze
     learning_session = @video.learning_sessions.find(params[:session_id])
     rows = learning_session.gaze_samples.order(:recorded_at_ms)
-             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected)
-    return render json: { samples: [], events: [] } if rows.empty?
+             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected, :gaze_region)
+    return render json: { samples: [], events: [], regions: GAZE_REGIONS } if rows.empty?
 
     start_ms = rows.first[0]
-    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face|
-      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0 ]
+    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face, rg|
+      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0, rg ]
     end
 
     events = learning_session.timestamp_events.where(event_type: GAZE_CHART_EVENTS.keys).order(:timestamp).to_a
@@ -1984,8 +1985,21 @@ class VideoManagementController < ApplicationController
         label: GAZE_CHART_EVENTS[e.event_type] }
     end
 
-    render json: { samples: samples, events: event_rows }
+    render json: { samples: samples, events: event_rows, regions: GAZE_REGIONS }
   end
+
+  GAZE_REGIONS = {
+    "center"       => "画面中央",
+    "top_left"     => "左上",
+    "top_right"    => "右上",
+    "bottom_left"  => "左下",
+    "bottom_right" => "右下",
+    "off_top"      => "画面外（上）",
+    "off_bottom"   => "画面外（下）",
+    "off_left"     => "画面外（左）",
+    "off_right"    => "画面外（右）",
+    "no_face"      => "顔未検出"
+  }.freeze
 
   # 視線サンプルの CSV 出力（session_id 指定時はそのセッションのみ）
   def export_gaze_samples
@@ -1996,15 +2010,16 @@ class VideoManagementController < ApplicationController
 
     csv_data = CSV.generate(headers: true) do |csv|
       csv << %w[session_id user_email recorded_at_ms recorded_at session_elapsed video_time
-                gaze_x gaze_y velocity_x velocity_y concentration_score face_detected video_state]
+                gaze_x gaze_y velocity_x velocity_y concentration_score face_detected video_state
+                gaze_region gaze_region_label]
       sessions.each do |ls|
         email = ls.user&.email
         ls.gaze_samples.order(:recorded_at_ms)
           .pluck(:recorded_at_ms, :session_elapsed, :video_time, :gaze_x, :gaze_y,
-                 :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state)
-          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs|
+                 :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state, :gaze_region)
+          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs, rg|
             csv << [ ls.id, email, t, Time.at(t / 1000.0).in_time_zone.iso8601(3),
-                     se, vt, gx, gy, vx, vy, cs, fd, vs ]
+                     se, vt, gx, gy, vx, vy, cs, fd, vs, rg, GAZE_REGIONS[rg] ]
           end
       end
     end

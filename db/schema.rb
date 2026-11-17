@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_04_000001) do
+ActiveRecord::Schema[8.0].define(version: 2026_11_17_000000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -51,6 +51,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_04_000001) do
     t.float "concentration_score"
     t.boolean "face_detected"
     t.string "video_state"
+    t.string "gaze_region", limit: 20
     t.index ["learning_session_id", "recorded_at_ms"], name: "index_gaze_samples_on_learning_session_id_and_recorded_at_ms"
     t.index ["learning_session_id"], name: "index_gaze_samples_on_learning_session_id"
   end
@@ -183,6 +184,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_04_000001) do
     t.integer "duration"
     t.boolean "record_gaze", default: false, null: false
     t.boolean "question_reveal_button", default: false, null: false
+    t.boolean "gaze_calibration", default: false, null: false
     t.index ["creator_id"], name: "index_videos_on_creator_id"
   end
 

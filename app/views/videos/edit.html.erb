@@ -110,6 +110,18 @@
 
             <div class="form-group">
               <div class="form-check">
+                <%= form.check_box :gaze_calibration, class: "form-check-input" %>
+                <%= form.label :gaze_calibration, "視線キャリブレーションを行い、見ている領域を判定する", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                動画を開いたときに、画面の中央・四隅・四辺を順番に見てもらうキャリブレーションと、確認用の4点による精度チェックを行います（約30秒）。
+                その後は「画面中央・右上・右下・左上・左下・画面外（上下左右）」のどこを見ているかを判定します。
+                「視線データを記録する」もオンにすると、判定結果も視線データと一緒に保存されます。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <div class="form-check">
                 <%= form.check_box :record_gaze, class: "form-check-input" %>
                 <%= form.label :record_gaze, "視線データを記録する（外部解析用）", class: "form-check-label" %>
               </div>

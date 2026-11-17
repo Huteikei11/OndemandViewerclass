@@ -5,6 +5,28 @@
   <meta name="turbo-visit-control" content="reload">
   <meta name="turbo-cache-control" content="no-cache">
 <% end %>
+<% if @video.gaze_calibration? %>
+  <!-- 視線キャリブレーション（画面全体を覆う）。点の位置は JS で画面サイズから決める -->
+  <div class="gaze-calib-overlay" id="gaze-calib-overlay" style="display:none;">
+    <div class="gaze-calib-panel" id="gaze-calib-panel">
+      <h2>視線キャリブレーション</h2>
+      <p id="gaze-calib-intro">
+        どこを見ているかを判定するために、画面の<strong>中央・四隅・四辺</strong>に順番に表示される点を見てください。<br>
+        続けて、確認用の点が4つ出ます（全部で約30秒）。開始すると全画面になります。頭はなるべく動かさず、目で点を追ってください。
+      </p>
+      <p class="gaze-calib-camera" id="gaze-calib-camera">カメラを準備しています…</p>
+      <div class="gaze-calib-actions">
+        <button type="button" class="btn btn-primary btn-lg" id="gaze-calib-start" disabled>開始</button>
+        <button type="button" class="btn btn-outline-secondary" id="gaze-calib-skip">スキップ</button>
+      </div>
+    </div>
+    <div class="gaze-calib-target" id="gaze-calib-target" style="display:none;">
+      <div class="gaze-calib-ring" id="gaze-calib-ring"></div>
+      <div class="gaze-calib-dot"></div>
+      <div class="gaze-calib-label" id="gaze-calib-label"></div>
+    </div>
+  </div>
+<% end %>
 <div class="video-player-container">
   <div class="video-section">
     <% if @video.video_file.attached? %>
@@ -339,6 +361,15 @@
           <a href="<%= url_for(@video.pdf_file) %>" target="_blank" class="btn btn-primary">講義資料を開く</a>
         <% end %>
         <%= link_to '戻る', root_path, class: "btn btn-secondary" %>
+        <% if @video.gaze_calibration? %>
+          <span class="gaze-calib-status" id="gaze-calib-status">
+            <span id="gaze-calib-status-text">視線キャリブレーション: 未実施</span>
+            <% if current_user&.admin? %>
+              <span class="gaze-region-badge" id="gaze-region-badge" title="現在見ている領域（管理者のみ表示）">-</span>
+            <% end %>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="gaze-calib-redo">キャリブレーション</button>
+          </span>
+        <% end %>
         
         <!-- 集中度ゲージ -->
         <div class="concentration-gauge" id="concentration-gauge">
@@ -1019,6 +1050,83 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
 
+  .gaze-calib-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    background: #f8f9fa;
+  }
+  .gaze-calib-panel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 32px));
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    padding: 28px;
+    text-align: center;
+  }
+  .gaze-calib-panel h2 { font-size: 1.4rem; margin-bottom: 12px; }
+  .gaze-calib-camera { font-size: 0.9rem; color: #52514e; }
+  .gaze-calib-camera.is-ready { color: #146c43; font-weight: 600; }
+  .gaze-calib-actions { display: flex; gap: 12px; justify-content: center; margin-top: 16px; }
+  .gaze-calib-target {
+    position: absolute;
+    width: 0;
+    height: 0;
+  }
+  .gaze-calib-dot {
+    position: absolute;
+    left: -9px;
+    top: -9px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #d6336c;
+    box-shadow: 0 0 0 3px #fff;
+  }
+  .gaze-calib-ring {
+    position: absolute;
+    left: -30px;
+    top: -30px;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    border: 3px solid #d6336c;
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  .gaze-calib-ring.is-collecting {
+    transition: transform var(--collect-ms, 1500ms) linear;
+    transform: scale(0.3);
+  }
+  .gaze-calib-label {
+    position: absolute;
+    white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #212529;
+  }
+  .gaze-calib-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: #52514e;
+  }
+  .gaze-region-badge {
+    display: inline-block;
+    min-width: 6.5em;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #e7f1ff;
+    color: #084298;
+    font-weight: 600;
+    text-align: center;
+  }
+
   .question-prompt {
     background-color: #fff8e1;
     border: 2px solid #f59e0b;
@@ -1313,7 +1421,8 @@ if (RECORD_GAZE) {
         vy: round(vel.y, 3),
         cs: round(t.displayScore, 2),
         fd: !!(t.lastFaceDetectedTime && now - t.lastFaceDetectedTime < 300),
-        vs: t.videoState || null
+        vs: t.videoState || null,
+        rg: window.gazeRegion ? window.gazeRegion.current() : null
       });
       if (buffer.length > BUFFER_MAX) buffer = buffer.slice(-BUFFER_MAX);
     }
@@ -1367,6 +1476,500 @@ if (RECORD_GAZE) {
       }
     };
     console.log('[視線記録] 有効: ' + SAMPLE_MS + 'msごとに記録します');
+  })();
+}
+
+// ===== 視線キャリブレーションと「見ている領域」の判定 =====
+// 動画の編集画面で「視線キャリブレーション」がオンの場合のみ動く。
+// FaceMesh のランドマークから次の特徴量を計算し、画面の9点を見たときの値から
+// 画面上の位置（中央 = 0、画面の端 = ±1）を推定する式を作る。
+//   - 目の位置: 目頭と目尻を結ぶ線を基準にした虹彩の位置（目の幅で割るので距離の影響を受けにくい）
+//   - 顔の向き: 3D ランドマークから求めた顔の正面方向
+//   - 頭の位置と距離: キャリブレーション時からのずれを、両目の間隔（約6.3cm）を物差しにして補正する
+// 作った式は検証用の4点で確かめてから使う。
+const GAZE_CALIBRATION = <%= @video.gaze_calibration? ? 'true' : 'false' %>;
+if (GAZE_CALIBRATION) {
+  (function() {
+    if (window.__gazeRegionTimer) clearInterval(window.__gazeRegionTimer);
+
+    const STORAGE_KEY = 'gazeCalibration_<%= @video.id %>';
+    const MODEL_VERSION = 2;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
+    const STORAGE_MAX_AGE_MS = 30 * 60 * 1000; // 同じタブで30分以内なら再キャリブレーションを省略
+    const DOT_INSET_PX = 48;           // 端の点を画面の縁からどれだけ内側に置くか
+    const MIN_SETTLE_MS = 500;         // 点が出てから最低限待つ時間
+    const FIXATION_VELOCITY = 10;      // 視線の速度がこれ未満の状態が続いたら「止まった」とみなす
+    const FIXATION_MS = 300;
+    const FIXATION_MAX_WAIT_MS = 2000; // 止まらなくてもこの時間で測定に入る
+    const COLLECT_MS = 1200;           // 測定時間
+    const COLLECT_MAX_MS = 4000;       // 顔が検出できないときに測定を延長する上限
+    const MIN_SAMPLES = 8;
+    const POLL_MS = 40;
+    const BLINK_RATIO = 0.6;           // 目の開き具合が普段のこの割合未満ならまばたきとして捨てる
+    const BLINK_ABS = 0.12;
+    const OUTLIER_MAD = 3;             // 中央値から MAD のこの倍数以上離れたサンプルは捨てる
+    const RIDGE = 1.0;                 // 点が少ない中で式が暴れないための正則化
+    const HEAD_TRANSLATION_COMP = true;// 頭の位置のずれを補正するか
+    const IOD_CM = 6.3;                // 両目の間隔の平均（cm）
+    const CSS_PX_PER_CM = 96 / 2.54;
+    const CENTER_ZONE = 0.35;          // |x|,|y| がこれ未満なら「画面中央」
+    const OFF_SCREEN = 1.15;           // |x| か |y| がこれを超えたら「画面外」
+    const REGION_SAMPLE_MS = 100;
+    const SMOOTHING = 5;               // 判定に使う直近サンプル数（100ms × 5）
+    const GOOD_ERROR = 0.4;            // 検証の平均誤差（画面中央から端までを 1 とした距離）がこれ以下なら良好
+    const FEATURE_KEYS = ['eh', 'ev', 'yaw', 'pitch'];
+
+    const LABELS = {
+      center: '画面中央', top_left: '左上', top_right: '右上', bottom_left: '左下', bottom_right: '右下',
+      off_top: '画面外（上）', off_bottom: '画面外（下）', off_left: '画面外（左）', off_right: '画面外（右）',
+      no_face: '顔未検出'
+    };
+    // fx, fy: 0 = 左端・上端、1 = 右端・下端。最初の5点は 中央 → 右下 → 右上 → 左下 → 左上 の順
+    const POINTS = [
+      { key: 'center',       label: '画面中央', fx: 0.5, fy: 0.5 },
+      { key: 'bottom_right', label: '右下',     fx: 1,   fy: 1 },
+      { key: 'top_right',    label: '右上',     fx: 1,   fy: 0 },
+      { key: 'bottom_left',  label: '左下',     fx: 0,   fy: 1 },
+      { key: 'top_left',     label: '左上',     fx: 0,   fy: 0 },
+      { key: 'top',          label: '上の辺',   fx: 0.5, fy: 0 },
+      { key: 'bottom',       label: '下の辺',   fx: 0.5, fy: 1 },
+      { key: 'left',         label: '左の辺',   fx: 0,   fy: 0.5 },
+      { key: 'right',        label: '右の辺',   fx: 1,   fy: 0.5 }
+    ];
+    // 検証用の点（各領域の内側）。expect はその点を見たときに出るべき判定
+    const VALIDATION_POINTS = [
+      { expect: 'top_left',     label: '確認 1/4', fx: 0.25, fy: 0.25 },
+      { expect: 'bottom_right', label: '確認 2/4', fx: 0.75, fy: 0.75 },
+      { expect: 'top_right',    label: '確認 3/4', fx: 0.75, fy: 0.25 },
+      { expect: 'bottom_left',  label: '確認 4/4', fx: 0.25, fy: 0.75 }
+    ];
+
+    const overlay    = document.getElementById('gaze-calib-overlay');
+    const panel      = document.getElementById('gaze-calib-panel');
+    const intro      = document.getElementById('gaze-calib-intro');
+    const cameraMsg  = document.getElementById('gaze-calib-camera');
+    const primaryBtn = document.getElementById('gaze-calib-start');
+    const secondBtn  = document.getElementById('gaze-calib-skip');
+    const target     = document.getElementById('gaze-calib-target');
+    const ring       = document.getElementById('gaze-calib-ring');
+    const label      = document.getElementById('gaze-calib-label');
+    const statusTxt  = document.getElementById('gaze-calib-status-text');
+    const badge      = document.getElementById('gaze-region-badge');
+    const redoBtn    = document.getElementById('gaze-calib-redo');
+    if (!overlay) return;
+
+    let model = null;
+    let recent = [];
+    let currentRegion = null;
+    let running = false;
+    let cameraTimer = null;
+    let requireCamera = true;
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const tracker = () => window.concentrationTracker;
+    const faceVisible = t => !!(t && t.lastFaceDetectedTime && Date.now() - t.lastFaceDetectedTime < 300);
+    const median = arr => {
+      const a = arr.slice().sort((x, y) => x - y);
+      const m = Math.floor(a.length / 2);
+      return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+    };
+    const medianOf = (list, keys) => {
+      const out = {};
+      keys.forEach(k => { out[k] = median(list.map(f => f[k])); });
+      return out;
+    };
+    const ALL_KEYS = ['eh', 'ev', 'yaw', 'pitch', 'hx', 'hy', 'iod', 'open'];
+
+    // ---- 特徴量 ----
+    function eyeFeature(P, cornerA, cornerB, iris, lidUp, lidDown) {
+      let a = P(cornerA), b = P(cornerB);
+      const p = P(iris), up = P(lidUp), down = P(lidDown);
+      if (!a || !b || !p || !up || !down) return null;
+      if (a.x > b.x) { const tmp = a; a = b; b = tmp; } // 画像の左 → 右 の向きにそろえる
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+      if (len < 1) return null;
+      const ux = dx / len, uy = dy / len;
+      const rx = p.x - (a.x + b.x) / 2, ry = p.y - (a.y + b.y) / 2;
+      return {
+        h: (rx * ux + ry * uy) / len,        // 目頭・目尻の線に沿った位置
+        v: (-rx * uy + ry * ux) / len,       // それに垂直な位置（下が正）
+        open: Math.hypot(up.x - down.x, up.y - down.y) / len,
+        cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2
+      };
+    }
+
+    // 最新フレームの特徴量。usedTime を渡すと同じフレームを二重に使わない
+    function readFeatures(t, lastUsed) {
+      if (!t || !t.lastLandmarks || !faceVisible(t)) return null;
+      if (lastUsed && t.lastLandmarksTime === lastUsed.time) return null;
+      const lm = t.lastLandmarks;
+      const vid = t.cameraVideo;
+      const W = (vid && vid.videoWidth) || 640, H = (vid && vid.videoHeight) || 480;
+      const P = i => lm[i] ? { x: lm[i].x * W, y: lm[i].y * H, z: (lm[i].z || 0) * W } : null;
+      const e1 = eyeFeature(P, 33, 133, 468, 159, 145);
+      const e2 = eyeFeature(P, 362, 263, 473, 386, 374);
+      const r1 = P(33), r2 = P(263), top = P(10), chin = P(152);
+      if (!e1 || !e2 || !r1 || !r2 || !top || !chin) return null;
+
+      // 顔の正面方向 = (右目尻→左目尻) × (額→あご)
+      const rx = r2.x - r1.x, ry = r2.y - r1.y, rz = r2.z - r1.z;
+      const dx = chin.x - top.x, dy = chin.y - top.y, dz = chin.z - top.z;
+      let nx = ry * dz - rz * dy, ny = rz * dx - rx * dz, nz = rx * dy - ry * dx;
+      const nlen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nlen; ny /= nlen; nz /= nlen;
+
+      if (lastUsed) lastUsed.time = t.lastLandmarksTime;
+      const iod = Math.hypot(e2.cx - e1.cx, e2.cy - e1.cy);
+      const cmPerPx = IOD_CM / iod; // 両目の間隔を物差しにして、カメラ中心からの頭の位置を cm で出す
+      return {
+        eh: (e1.h + e2.h) / 2,
+        ev: (e1.v + e2.v) / 2,
+        yaw: nx,
+        pitch: ny,
+        // カメラ画像は左右反転していないので、利用者が右へ動くと画像では左へ動く。X は符号を反転して「利用者の右が正」にする
+        hx: -((e1.cx + e2.cx) / 2 - W / 2) * cmPerPx,
+        hy: ((e1.cy + e2.cy) / 2 - H / 2) * cmPerPx,
+        iod: iod,
+        open: (e1.open + e2.open) / 2
+      };
+    }
+
+    const isBlink = (f, baseline) => f.open < Math.max(BLINK_ABS, BLINK_RATIO * (baseline || 0));
+
+    // ---- 回帰 ----
+    function solveLinear(A, b) {
+      const n = b.length;
+      const M = A.map((row, i) => row.concat([b[i]]));
+      for (let c = 0; c < n; c++) {
+        let p = c;
+        for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+        const tmp = M[c]; M[c] = M[p]; M[p] = tmp;
+        if (Math.abs(M[c][c]) < 1e-12) return null;
+        for (let r = 0; r < n; r++) {
+          if (r === c) continue;
+          const k = M[r][c] / M[c][c];
+          for (let k2 = c; k2 <= n; k2++) M[r][k2] -= k * M[c][k2];
+        }
+      }
+      return M.map((row, i) => row[n] / row[i]);
+    }
+
+    // 標準化した特徴量 + 切片 でリッジ回帰（切片には正則化をかけない）
+    function fitAxis(rows, targets) {
+      const n = rows[0].length + 1;
+      const A = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r === c && r < n - 1) ? RIDGE : 0));
+      const b = new Array(n).fill(0);
+      rows.forEach((row, i) => {
+        const x = row.concat([1]);
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) A[r][c] += x[r] * x[c];
+          b[r] += x[r] * targets[i];
+        }
+      });
+      return solveLinear(A, b);
+    }
+
+    function standardize(f, m) {
+      return FEATURE_KEYS.map(k => (f[k] - m.mean[k]) / m.std[k]);
+    }
+
+    function buildModel(measured, viewport) {
+      const mean = {}, std = {};
+      FEATURE_KEYS.forEach(k => {
+        const vals = measured.map(p => p.f[k]);
+        mean[k] = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean[k]) ** 2, 0) / vals.length);
+        std[k] = sd > 1e-6 ? sd : 1;
+      });
+      const m = { version: MODEL_VERSION, mean: mean, std: std };
+      const rows = measured.map(p => standardize(p.f, m));
+      m.wx = fitAxis(rows, measured.map(p => p.u));
+      m.wy = fitAxis(rows, measured.map(p => p.v));
+      if (!m.wx || !m.wy) return null;
+      m.ref = {
+        hx: median(measured.map(p => p.f.hx)),
+        hy: median(measured.map(p => p.f.hy)),
+        iod: median(measured.map(p => p.f.iod)),
+        open: median(measured.map(p => p.f.open))
+      };
+      m.halfScreenCm = { w: viewport.w / 2 / CSS_PX_PER_CM, h: viewport.h / 2 / CSS_PX_PER_CM };
+      return m;
+    }
+
+    function predict(m, f) {
+      const z = standardize(f, m).concat([1]);
+      let u = z.reduce((sum, v, i) => sum + v * m.wx[i], 0);
+      let v = z.reduce((sum, val, i) => sum + val * m.wy[i], 0);
+      // 画面に近づくと、同じ目の動きでも画面上の移動量は小さくなる
+      const distanceScale = m.ref.iod / f.iod;
+      u *= distanceScale;
+      v *= distanceScale;
+      if (HEAD_TRANSLATION_COMP) {
+        // 頭が平行移動した分だけ、見ている点も同じ距離だけ動く
+        u += (f.hx - m.ref.hx) / m.halfScreenCm.w;
+        v += (f.hy - m.ref.hy) / m.halfScreenCm.h;
+      }
+      return { u: u, v: v };
+    }
+
+    function regionOf(pos) {
+      const u = pos.u, v = pos.v;
+      if (Math.abs(u) > OFF_SCREEN || Math.abs(v) > OFF_SCREEN) {
+        if (Math.abs(u) - 1 >= Math.abs(v) - 1) return u > 0 ? 'off_right' : 'off_left';
+        return v > 0 ? 'off_bottom' : 'off_top';
+      }
+      if (Math.abs(u) < CENTER_ZONE && Math.abs(v) < CENTER_ZONE) return 'center';
+      return (v < 0 ? 'top' : 'bottom') + '_' + (u < 0 ? 'left' : 'right');
+    }
+
+    // ---- 動画視聴中の判定 ----
+    const regionFrame = { time: null };
+    function updateRegion() {
+      const t = tracker();
+      if (!model || !t || running) { currentRegion = null; return; }
+      if (!faceVisible(t)) {
+        recent = [];
+        currentRegion = 'no_face';
+      } else {
+        const f = readFeatures(t, regionFrame);
+        if (f && !isBlink(f, model.ref.open)) { // まばたき中は直前の判定を保つ
+          recent.push(f);
+          if (recent.length > SMOOTHING) recent.shift();
+        }
+        if (recent.length) {
+          currentRegion = regionOf(predict(model, medianOf(recent, ALL_KEYS)));
+        }
+      }
+      if (badge) badge.textContent = LABELS[currentRegion] || '-';
+    }
+
+    // ---- キャリブレーション画面 ----
+    function placeTarget(point) {
+      const w = window.innerWidth, h = window.innerHeight;
+      const px = DOT_INSET_PX + point.fx * (w - 2 * DOT_INSET_PX);
+      const py = DOT_INSET_PX + point.fy * (h - 2 * DOT_INSET_PX);
+      target.style.left = px + 'px';
+      target.style.top = py + 'px';
+      // 指示文は点の内側（画面の中央寄り）に出す
+      label.textContent = 'ここを見てください（' + point.label + '）';
+      label.style.left = point.fx > 0.5 ? 'auto' : '24px';
+      label.style.right = point.fx > 0.5 ? '24px' : 'auto';
+      label.style.top = point.fy > 0.5 ? '-48px' : '24px';
+      return { u: (px - w / 2) / (w / 2), v: (py - h / 2) / (h / 2) };
+    }
+
+    // 視線の速度が落ち着くまで待つ
+    async function waitForFixation() {
+      await sleep(MIN_SETTLE_MS);
+      const begin = Date.now();
+      let stableSince = null;
+      while (Date.now() - begin < FIXATION_MAX_WAIT_MS) {
+        const t = tracker();
+        const vel = t && t.gazeVelocity ? Math.hypot(t.gazeVelocity.x, t.gazeVelocity.y) : 0;
+        if (faceVisible(t) && vel < FIXATION_VELOCITY) {
+          stableSince = stableSince || Date.now();
+          if (Date.now() - stableSince >= FIXATION_MS) return;
+        } else {
+          stableSince = null;
+        }
+        await sleep(POLL_MS);
+      }
+    }
+
+    // 中央値から大きく外れたサンプル（視線の飛び・検出ミス）を捨てる
+    function dropOutliers(list) {
+      let kept = list;
+      ['eh', 'ev'].forEach(k => {
+        const med = median(kept.map(f => f[k]));
+        const mad = median(kept.map(f => Math.abs(f[k] - med))) * 1.4826;
+        if (mad > 0) kept = kept.filter(f => Math.abs(f[k] - med) <= OUTLIER_MAD * mad);
+      });
+      return kept.length >= MIN_SAMPLES ? kept : list;
+    }
+
+    async function measurePoint(point, blinkBaseline) {
+      const pos = placeTarget(point);
+      target.style.display = 'block';
+      ring.classList.remove('is-collecting');
+      ring.style.setProperty('--collect-ms', COLLECT_MS + 'ms');
+      await waitForFixation();
+      void ring.offsetWidth; // アニメーションを最初から
+      ring.classList.add('is-collecting');
+
+      const collected = [], opens = [];
+      const frame = { time: null };
+      const begin = Date.now();
+      while (Date.now() - begin < COLLECT_MAX_MS) {
+        const f = readFeatures(tracker(), frame);
+        if (f) {
+          opens.push(f.open);
+          const baseline = blinkBaseline.length ? median(blinkBaseline.concat(opens)) : median(opens);
+          if (!isBlink(f, baseline)) collected.push(f);
+        }
+        if (Date.now() - begin >= COLLECT_MS && collected.length >= MIN_SAMPLES) break;
+        await sleep(POLL_MS);
+      }
+      target.style.display = 'none';
+      blinkBaseline.push.apply(blinkBaseline, opens);
+      if (collected.length < MIN_SAMPLES) return null;
+      const kept = dropOutliers(collected);
+      const f = medianOf(kept, ALL_KEYS);
+      return { key: point.key || point.expect, label: point.label, u: pos.u, v: pos.v, f: f,
+               n: collected.length, dropped: collected.length - kept.length };
+    }
+
+    async function enterFullscreen() {
+      if (document.fullscreenElement || !document.documentElement.requestFullscreen) return false;
+      try {
+        await document.documentElement.requestFullscreen();
+        await sleep(500); // 画面サイズが確定するまで待つ
+        return true;
+      } catch (e) {
+        return false; // 全画面にできなくてもブラウザの表示領域で続行する
+      }
+    }
+
+    function showPanel(html, primary, secondary, needCamera) {
+      panel.style.display = 'block';
+      intro.innerHTML = html;
+      requireCamera = needCamera;
+      cameraMsg.style.display = needCamera ? 'block' : 'none';
+      primaryBtn.textContent = primary.label;
+      primaryBtn.onclick = primary.action;
+      primaryBtn.disabled = needCamera && !faceVisible(tracker());
+      secondBtn.textContent = secondary.label;
+      secondBtn.onclick = secondary.action;
+    }
+
+    async function runCalibration() {
+      if (running) return;
+      running = true;
+      panel.style.display = 'none';
+      const enteredFullscreen = await enterFullscreen();
+      const viewport = { w: window.innerWidth, h: window.innerHeight };
+      const blinkBaseline = [];
+
+      const measured = [];
+      let failed = null;
+      for (const point of POINTS) {
+        const m = await measurePoint(point, blinkBaseline);
+        if (!m) { failed = point; break; }
+        measured.push(m);
+      }
+
+      let built = null;
+      const validation = [];
+      if (!failed) {
+        built = buildModel(measured, viewport);
+        if (built) {
+          for (const point of VALIDATION_POINTS) {
+            const m = await measurePoint(point, blinkBaseline);
+            if (!m) { failed = point; break; }
+            const pos = predict(built, m.f);
+            validation.push({ expect: point.expect, got: regionOf(pos),
+                              error: Math.hypot(pos.u - m.u, pos.v - m.v), target: { u: m.u, v: m.v }, predicted: pos });
+          }
+        }
+      }
+
+      if (enteredFullscreen && document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch (e) {}
+      }
+      running = false;
+
+      const retry = { label: 'もう一度', action: runCalibration };
+      if (failed) {
+        showPanel('「' + failed.label + '」を見ているときに顔を検出できませんでした。<br>カメラに顔が映っているか確認して、もう一度お試しください。',
+                  retry, { label: 'スキップ', action: closeOverlay }, true);
+        return;
+      }
+      if (!built) {
+        showPanel('目の動きを十分に測れませんでした。点をしっかり目で追って、もう一度お試しください。',
+                  retry, { label: 'スキップ', action: closeOverlay }, true);
+        return;
+      }
+
+      const hits = validation.filter(r => r.expect === r.got).length;
+      const meanError = validation.reduce((a, r) => a + r.error, 0) / validation.length;
+      built.validation = { hits: hits, total: validation.length, meanError: meanError };
+      built.quality = (hits === validation.length && meanError <= GOOD_ERROR) ? 'good'
+                    : (hits >= validation.length - 1 ? 'fair' : 'poor');
+
+      model = built;
+      recent = [];
+      const record = { time: Date.now(), model: model, viewport: viewport, points: measured, validation: validation };
+      try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (e) {}
+      if (tracker()) {
+        tracker().addTimestamp('gaze_calibration',
+          '視線キャリブレーション（' + qualityLabel(model) + '、確認 ' + hits + '/' + validation.length + '）',
+          { calibration: record });
+      }
+      setStatus();
+
+      const summary = '確認用の4点のうち <strong>' + hits + '点</strong> で見ている領域を正しく判定できました' +
+                      '（平均のずれ: 画面サイズの約' + Math.round(meanError / 2 * 100) + '%）。';
+      if (model.quality === 'good') {
+        showPanel('キャリブレーションが完了しました。<br>' + summary,
+                  { label: '動画へ進む', action: closeOverlay }, { label: 'やり直す', action: runCalibration }, false);
+      } else {
+        showPanel(summary + '<br>やり直すと精度が上がる場合があります。顔の位置を変えずに、点を目でしっかり追ってください。',
+                  { label: 'やり直す', action: runCalibration }, { label: 'このまま動画へ', action: closeOverlay }, true);
+      }
+    }
+
+    function qualityLabel(m) {
+      return { good: '良好', fair: 'やや不安定', poor: '精度低め' }[m.quality] || '完了';
+    }
+
+    function setStatus() {
+      if (!statusTxt) return;
+      statusTxt.textContent = model ? '視線キャリブレーション: ' + qualityLabel(model) +
+        (model.validation ? '（確認 ' + model.validation.hits + '/' + model.validation.total + '）' : '')
+        : '視線キャリブレーション: 未実施';
+    }
+
+    function watchCamera() {
+      clearInterval(cameraTimer);
+      cameraTimer = setInterval(function() {
+        const t = tracker();
+        const ready = faceVisible(t) && !!(t && t.lastLandmarks);
+        if (requireCamera) primaryBtn.disabled = !ready;
+        cameraMsg.classList.toggle('is-ready', ready);
+        cameraMsg.textContent = ready ? '顔を検出しました。開始できます。'
+          : (t && t.mediaPipeInitialized ? '顔が検出できません。カメラに顔が映るようにしてください。' : 'カメラを準備しています…');
+      }, 300);
+    }
+
+    function openOverlay() {
+      const video = document.getElementById('video-player');
+      if (video && !video.paused) video.pause();
+      overlay.style.display = 'block';
+      showPanel(intro.dataset.original, { label: '開始', action: runCalibration }, { label: 'スキップ', action: closeOverlay }, true);
+      watchCamera();
+    }
+
+    function closeOverlay() {
+      clearInterval(cameraTimer);
+      overlay.style.display = 'none';
+    }
+
+    intro.dataset.original = intro.innerHTML;
+    if (redoBtn) redoBtn.addEventListener('click', openOverlay);
+
+    // 同じタブで最近キャリブレーション済みなら使い回す
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
+      if (saved && saved.model && saved.model.version === MODEL_VERSION &&
+          Date.now() - saved.time < STORAGE_MAX_AGE_MS) model = saved.model;
+    } catch (e) {}
+    setStatus();
+    if (!model) openOverlay();
+
+    window.__gazeRegionTimer = setInterval(updateRegion, REGION_SAMPLE_MS);
+    window.gazeRegion = {
+      current: function() { return currentRegion; },
+      label: function(code) { return LABELS[code] || null; },
+      isCalibrated: function() { return !!model; }
+    };
   })();
 }
 
@@ -1950,6 +2553,9 @@ function initializeVideoPlayer() {
           this.faceDetected = true;
           this.lastFaceDetectedTime = Date.now(); // 顔検出時刻を記録
           const landmarks = results.multiFaceLandmarks[0];
+          // 視線キャリブレーションが生のランドマークから特徴量を計算するために保持する
+          this.lastLandmarks = landmarks;
+          this.lastLandmarksTime = this.lastFaceDetectedTime;
           
           // 視線方向を計算
           this.calculateGazeFromLandmarks(landmarks);

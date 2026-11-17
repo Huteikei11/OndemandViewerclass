@@ -10,6 +10,10 @@
   .gaze-viz .gaze-chart-title { color: #0b0b0b; font-size: 0.9rem; font-weight: 600; margin-bottom: 4px; }
   .gaze-viz .gaze-key { color: var(--gaze-text); font-size: 0.8rem; }
   .gaze-viz .gaze-key svg { vertical-align: middle; margin-right: 4px; }
+  .gaze-viz .gaze-region-share { display: grid; grid-template-columns: 7.5em 1fr 4em; gap: 4px 8px; align-items: center; font-size: 0.82rem; color: var(--gaze-text); }
+  .gaze-viz .gaze-region-share .bar-track { height: 10px; background: #f1f0ec; border-radius: 0 4px 4px 0; }
+  .gaze-viz .gaze-region-share .bar { height: 10px; background: #2a78d6; border-radius: 0 4px 4px 0; }
+  .gaze-viz .gaze-region-share .pct { text-align: right; color: #0b0b0b; }
 </style>
 
 <div class="modal fade" id="gazeChartModal" tabindex="-1">
@@ -33,6 +37,16 @@
           <div class="gaze-chart-title mt-3">視線の速度（px/秒）</div>
           <div style="position:relative; height:220px;"><canvas id="gazeVelocityChart"></canvas></div>
 
+          <div id="gazeRegionSection" style="display:none;">
+            <div class="gaze-chart-title mt-3">見ている領域（キャリブレーションによる判定）</div>
+            <div style="position:relative; height:260px;"><canvas id="gazeRegionChart"></canvas></div>
+            <div class="gaze-chart-title mt-3">領域ごとの割合</div>
+            <div id="gazeRegionShare" class="gaze-region-share"></div>
+          </div>
+          <p id="gazeRegionNone" class="small text-muted mt-3 mb-0" style="display:none;">
+            このセッションには領域の判定結果がありません（キャリブレーション未実施、または記録がオフの時期のデータです）。
+          </p>
+
           <div id="gazeChartKey" class="gaze-key d-flex flex-wrap gap-3 mt-2"></div>
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
             <small class="text-muted">顔を検出できなかった区間と、記録が止まっていた区間は線が途切れます。</small>
@@ -52,6 +66,9 @@
   var dataUrl = '<%= video_management_session_gaze_path(video_id: @video, session_id: "PLACEHOLDER") %>';
   var csvUrl  = '<%= video_management_export_gaze_samples_path(video_id: @video, format: :csv) %>';
   var charts  = [];
+  // 縦軸の並び（上から）。画面の配置に近い順にする
+  var REGION_ORDER = ['off_top', 'top_left', 'top_right', 'center', 'bottom_left', 'bottom_right',
+                      'off_bottom', 'off_left', 'off_right', 'no_face'];
   var requestSeq = 0; // 連続で開いたときに古い応答で描画しないため
 
   function destroyCharts() {
@@ -175,6 +192,83 @@
     });
   }
 
+  // 領域を縦軸のカテゴリにした階段状の線。1系列なので色は1色
+  function buildRegionChart(samples, events, regions) {
+    var points = [];
+    samples.forEach(function(s, i) {
+      var prev = samples[i - 1];
+      if (prev && s.t - prev.t > GAP_SECONDS) points.push({ x: prev.t + GAP_SECONDS / 2, y: NaN, vt: null });
+      var idx = REGION_ORDER.indexOf(s.rg);
+      points.push({ x: s.t, y: idx >= 0 ? idx : NaN, vt: s.vt });
+    });
+    var syncFromContext = function(ctx) { syncRange(ctx.chart); };
+    return new Chart(document.getElementById('gazeRegionChart'), {
+      type: 'line',
+      plugins: [ eventLinesPlugin ],
+      data: { datasets: [{
+        label: '見ている領域', data: points, parsing: false, stepped: true, spanGaps: false,
+        borderColor: COLORS.x, backgroundColor: COLORS.x, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4
+      }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
+        interaction: { mode: 'index', axis: 'x', intersect: false },
+        scales: {
+          x: {
+            type: 'linear', min: samples[0].t, max: samples[samples.length - 1].t,
+            title: { display: true, text: '記録開始からの時間（秒）', color: COLORS.text },
+            grid: { display: false }, ticks: { color: COLORS.text }
+          },
+          y: {
+            reverse: true, min: -0.5, max: REGION_ORDER.length - 0.5,
+            grid: { color: COLORS.grid },
+            ticks: { color: COLORS.text, stepSize: 1, autoSkip: false,
+                     callback: function(v) { return Number.isInteger(v) ? regions[REGION_ORDER[v]] : ''; } }
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          gazeEventLines: { events: events },
+          tooltip: { callbacks: {
+            title: function(items) {
+              if (!items.length) return '';
+              var raw = items[0].raw;
+              return raw.x.toFixed(1) + '秒（動画 ' + formatVideoTime(raw.vt) + '）';
+            },
+            label: function(item) { return regions[REGION_ORDER[item.parsed.y]] || '-'; }
+          } },
+          zoom: {
+            limits: { x: { min: 'original', max: 'original' } },
+            zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x', onZoom: syncFromContext },
+            pan: { enabled: true, mode: 'x', onPan: syncFromContext }
+          }
+        }
+      }
+    });
+  }
+
+  function renderRegionShare(samples, regions) {
+    var judged = samples.filter(function(s) { return s.rg; });
+    var counts = {};
+    judged.forEach(function(s) { counts[s.rg] = (counts[s.rg] || 0) + 1; });
+    var el = document.getElementById('gazeRegionShare');
+    el.textContent = '';
+    REGION_ORDER.forEach(function(code) {
+      var pct = (counts[code] || 0) * 100 / judged.length;
+      var name = document.createElement('span');
+      name.textContent = regions[code];
+      var track = document.createElement('div');
+      track.className = 'bar-track';
+      var bar = document.createElement('div');
+      bar.className = 'bar';
+      bar.style.width = pct.toFixed(1) + '%';
+      track.appendChild(bar);
+      var value = document.createElement('span');
+      value.className = 'pct';
+      value.textContent = pct.toFixed(1) + '%';
+      el.appendChild(name); el.appendChild(track); el.appendChild(value);
+    });
+  }
+
   function renderSummary(samples) {
     var withFace = samples.filter(function(s) { return s.face; });
     var meanAbs = function(key) {
@@ -217,7 +311,7 @@
 
   function render(data) {
     var samples = data.samples.map(function(s) {
-      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1 };
+      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1, rg: s[7] };
     });
     document.getElementById('gazeChartBody').style.display = 'block';
     renderSummary(samples);
@@ -230,6 +324,13 @@
         labelX: '速度X', labelY: '速度Y', keyX: 'vx', keyY: 'vy', unit: ' px/秒', suggestedMin: -20, suggestedMax: 20
       })
     ];
+    var hasRegion = samples.some(function(s) { return s.rg; });
+    document.getElementById('gazeRegionSection').style.display = hasRegion ? 'block' : 'none';
+    document.getElementById('gazeRegionNone').style.display = hasRegion ? 'none' : 'block';
+    if (hasRegion) {
+      charts.push(buildRegionChart(samples, data.events, data.regions));
+      renderRegionShare(samples, data.regions);
+    }
     charts.forEach(function(chart) {
       chart.canvas.ondblclick = function() {
         charts.forEach(function(c) {
