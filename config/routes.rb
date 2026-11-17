@@ -76,6 +76,7 @@ Rails.application.routes.draw do
     get "management/export_events", to: "video_management#export_events", as: "management_export_events"
     get "management/export_pauses",          to: "video_management#export_pauses",          as: "management_export_pauses"
     post "management/gaze_samples",          to: "video_management#save_gaze_samples",   as: "management_save_gaze_samples"
+    get  "management/session/:session_id/gaze", to: "video_management#session_gaze",     as: "management_session_gaze"
     get  "management/export_gaze_samples",   to: "video_management#export_gaze_samples", as: "management_export_gaze_samples"
     get "management/export_classification",  to: "video_management#export_classification",  as: "management_export_classification"
     get "management/export_session_detail/:session_id", to: "video_management#export_session_detail", as: "management_export_session_detail"

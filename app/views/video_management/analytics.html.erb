@@ -331,6 +331,11 @@
                     <button id="stPopupTimelineBtn" type="button" class="btn btn-primary btn-sm w-100 mb-1">
                       📊 詳細タイムライン表示
                     </button>
+                    <% if @show_gaze_chart %>
+                      <button id="stPopupGazeBtn" type="button" class="btn btn-outline-info btn-sm w-100 mb-1">
+                        視線グラフを表示
+                      </button>
+                    <% end %>
                     <a id="stPopupEditLink" href="#" class="btn btn-warning btn-sm w-100 mb-1">
                       ✏️ イベント編集画面へ
                     </a>
@@ -953,6 +958,11 @@
                       <button id="ucPopupTimelineBtn" type="button" class="btn btn-primary btn-sm w-100 mb-1">
                         📊 詳細タイムライン表示
                       </button>
+                      <% if @show_gaze_chart %>
+                        <button id="ucPopupGazeBtn" type="button" class="btn btn-outline-info btn-sm w-100 mb-1">
+                          視線グラフを表示
+                        </button>
+                      <% end %>
                       <a id="ucPopupEditLink" href="#" class="btn btn-warning btn-sm w-100 mb-1">
                         ✏️ イベント編集画面へ
                       </a>
@@ -1731,7 +1741,7 @@
                               class: "btn btn-sm btn-outline-success",
                               title: "イベントタイムラインCSV",
                               data: { turbo: false } %>
-                          <% if @video.record_gaze? %>
+                          <% if @show_gaze_chart %>
                             <%= link_to "👁", video_management_export_gaze_samples_path(video_id: @video, session_id: session.id, format: :csv),
                                 class: "btn btn-sm btn-outline-info",
                                 title: "視線データCSV",
@@ -1743,6 +1753,11 @@
                         <button class="btn btn-sm btn-primary" onclick="showSessionDetail(<%= session.id %>)">
                           タイムライン表示
                         </button>
+                        <% if @show_gaze_chart %>
+                          <button class="btn btn-sm btn-outline-info mt-1" onclick="showGazeChart(<%= session.id %>)">
+                            視線グラフ
+                          </button>
+                        <% end %>
                       </td>
                       <td>
                         <%= link_to "イベント編集",
@@ -1880,6 +1895,9 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+<% if @show_gaze_chart %>
+  <%= render "gaze_chart" %>
+<% end %>
 <style>
   .timestamp-entry {
     padding: 8px;
@@ -3752,6 +3770,8 @@ function initializeAnalyticsCharts() {
               ? sessionInfo.user_email + ' (ID: ' + sessionId + ')'
               : 'セッションID: ' + sessionId;
           document.getElementById('stPopupTimelineBtn').dataset.sessionId = sessionId;
+          var stGazeBtn = document.getElementById('stPopupGazeBtn');
+          if (stGazeBtn) stGazeBtn.dataset.sessionId = sessionId;
           document.getElementById('stPopupEditLink').href =
             '/videos/' + videoIdGlobal + '/management/session/' + sessionId + '/events';
           document.getElementById('stPopupDeleteBtn').dataset.sessionId = sessionId;
@@ -3778,6 +3798,14 @@ function initializeAnalyticsCharts() {
           popup.style.display = 'none';
           showSessionDetail(sid);
         });
+
+        var stPopupGazeBtn = document.getElementById('stPopupGazeBtn');
+        if (stPopupGazeBtn) {
+          stPopupGazeBtn.addEventListener('click', function() {
+            popup.style.display = 'none';
+            showGazeChart(parseInt(this.dataset.sessionId, 10));
+          });
+        }
 
         // セッション削除ボタン
         document.getElementById('stPopupDeleteBtn').addEventListener('click', function() {
@@ -4595,6 +4623,8 @@ function initializeUserClassificationChartInternal(ctx, scoreTimelineData, respo
           ? sessionInfo.user_email + ' (ID: ' + sessionId + ')'
           : 'セッションID: ' + sessionId;
       document.getElementById('ucPopupTimelineBtn').dataset.sessionId = sessionId;
+      var ucGazeBtn = document.getElementById('ucPopupGazeBtn');
+      if (ucGazeBtn) ucGazeBtn.dataset.sessionId = sessionId;
       document.getElementById('ucPopupEditLink').href =
         '/videos/' + videoIdGlobal + '/management/session/' + sessionId + '/events';
       document.getElementById('ucPopupDeleteBtn').dataset.sessionId = sessionId;
@@ -4617,6 +4647,14 @@ function initializeUserClassificationChartInternal(ctx, scoreTimelineData, respo
       popup.style.display = 'none';
       showSessionDetail(sid);
     });
+
+    var ucPopupGazeBtn = document.getElementById('ucPopupGazeBtn');
+    if (ucPopupGazeBtn) {
+      ucPopupGazeBtn.addEventListener('click', function() {
+        popup.style.display = 'none';
+        showGazeChart(parseInt(this.dataset.sessionId, 10));
+      });
+    }
 
     document.getElementById('ucPopupDeleteBtn').addEventListener('click', function() {
       var sid = this.dataset.sessionId;

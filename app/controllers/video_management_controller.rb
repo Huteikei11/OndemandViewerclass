@@ -83,6 +83,9 @@ class VideoManagementController < ApplicationController
       }
     end
 
+    @show_gaze_chart = @video.record_gaze? ||
+                       GazeSample.joins(:learning_session).where(learning_sessions: { video_id: @video.id }).exists?
+
     # セッション履歴表示用：最初の 100 セッションのみ取得（メモリ効率化）
     @learning_sessions = @video.learning_sessions
       .includes(:user, :timestamp_events)
@@ -1951,6 +1954,39 @@ class VideoManagementController < ApplicationController
     render json: { ok: false, error: "invalid samples" }, status: :unprocessable_entity
   end
 
+  GAZE_CHART_EVENTS = {
+    "question_ready"   => "問題出現",
+    "question_display" => "問題表示",
+    "question_reveal"  => "「問題を表示」押下",
+    "answer_submit"    => "回答送信"
+  }.freeze
+
+  # セッション別の視線グラフ用データ。
+  # 時間軸は recorded_at_ms を使う（session_elapsed はセッション復元時に値が飛ぶことがあるため）
+  def session_gaze
+    learning_session = @video.learning_sessions.find(params[:session_id])
+    rows = learning_session.gaze_samples.order(:recorded_at_ms)
+             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected)
+    return render json: { samples: [], events: [] } if rows.empty?
+
+    start_ms = rows.first[0]
+    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face|
+      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0 ]
+    end
+
+    events = learning_session.timestamp_events.where(event_type: GAZE_CHART_EVENTS.keys).order(:timestamp).to_a
+    # ボタン方式では question_display が押下と同時に記録されるので、線が重ならないよう除く
+    events.reject! { |e| e.event_type == "question_display" } if events.any? { |e| e.event_type == "question_ready" }
+
+    event_rows = events.map do |e|
+      { t: ((gaze_time_of_event(e, rows) - start_ms) / 1000.0).round(3),
+        type: e.event_type,
+        label: GAZE_CHART_EVENTS[e.event_type] }
+    end
+
+    render json: { samples: samples, events: event_rows }
+  end
+
   # 視線サンプルの CSV 出力（session_id 指定時はそのセッションのみ）
   def export_gaze_samples
     require "csv"
@@ -1987,6 +2023,16 @@ class VideoManagementController < ApplicationController
     unless current_user.can_manage_video?(@video)
       redirect_to root_path, alert: "この動画を管理する権限がありません。"
     end
+  end
+
+  # timestamp_events.timestamp は秒単位に切り捨てて保存されているので、
+  # その前後の視線サンプルから session_elapsed が最も近いものの時刻をイベント時刻とする
+  def gaze_time_of_event(event, rows)
+    second_ms = (event.timestamp.to_f * 1000).to_i
+    nearby = rows.select { |t, se, *| se && (t - second_ms).abs <= 2000 }
+    return second_ms if nearby.empty? || event.session_elapsed.nil?
+
+    nearby.min_by { |_t, se, *| (se - event.session_elapsed).abs }[0]
   end
 
   # ---- 共通：特徴量計算 ----
