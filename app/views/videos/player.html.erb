@@ -12,7 +12,9 @@
       <h2>視線キャリブレーション</h2>
       <p id="gaze-calib-intro">
         どこを見ているかを判定するために、画面の<strong>中央・四隅・四辺</strong>に順番に表示される点を見てください。<br>
-        続けて、確認用の点が4つ出ます（全部で約30秒）。開始すると全画面になります。頭はなるべく動かさず、目で点を追ってください。
+        続けて、中央の点を見たまま矢印の向きに顔を少しだけ向けて止めるステップ（4回）と、確認用の点が5つあります（全部で約45秒）。<br>
+        開始すると全画面になります。点を追うときは、頭はなるべく動かさず目で追ってください。
+        輪が縮んでいる間が測定中です。
       </p>
       <p class="gaze-calib-camera" id="gaze-calib-camera">カメラを準備しています…</p>
       <div class="gaze-calib-actions">
@@ -21,9 +23,11 @@
       </div>
       <button type="button" class="btn btn-link btn-sm mt-2" id="gaze-calib-live" style="display:none;">視線の位置を確認する</button>
     </div>
+    <div class="gaze-calib-progress" id="gaze-calib-progress" style="display:none;"></div>
     <div class="gaze-calib-target" id="gaze-calib-target" style="display:none;">
       <div class="gaze-calib-ring" id="gaze-calib-ring"></div>
       <div class="gaze-calib-dot"></div>
+      <div class="gaze-calib-arrow" id="gaze-calib-arrow" style="display:none;"></div>
       <div class="gaze-calib-label" id="gaze-calib-label"></div>
     </div>
   </div>
@@ -1106,6 +1110,32 @@
     transition: transform var(--collect-ms, 1500ms) linear;
     transform: scale(0.3);
   }
+  /* 画面上部の進み具合（例: 顔の向き 2/4） */
+  .gaze-calib-progress {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    font-size: 0.9rem;
+    color: #52514e;
+  }
+  /* 顔を向ける方向の矢印（点の外側に出す） */
+  .gaze-calib-arrow {
+    position: absolute;
+    font-size: 44px;
+    line-height: 1;
+    color: #d6336c;
+    transform: translate(-50%, -50%);
+  }
+  .gaze-calib-arrow.is-left  { left: -70px; top: 0; }
+  .gaze-calib-arrow.is-right { left: 70px;  top: 0; }
+  .gaze-calib-arrow.is-up    { left: 0;     top: -70px; }
+  .gaze-calib-arrow.is-down  { left: 0;     top: 70px; }
+  .gaze-calib-label.is-hold { color: #146c43; }
   .gaze-calib-label {
     position: absolute;
     white-space: nowrap;
@@ -1560,7 +1590,7 @@ if (GAZE_CALIBRATION) {
     if (window.__gazeRegionTimer) clearInterval(window.__gazeRegionTimer);
 
     const STORAGE_KEY = 'gazeCalibration_<%= @video.id %>';
-    const MODEL_VERSION = 4;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
+    const MODEL_VERSION = 7;           // 特徴量や手順を変えたら上げる（古い保存結果を使わないため）
     const STORAGE_MAX_AGE_MS = 30 * 60 * 1000; // 同じタブで30分以内なら再キャリブレーションを省略
     const DOT_INSET_PX = 48;           // 端の点を画面の縁からどれだけ内側に置くか
     const MIN_SETTLE_MS = 500;         // 点が出てから最低限待つ時間
@@ -1593,6 +1623,24 @@ if (GAZE_CALIBRATION) {
     // 視聴中の姿勢のずれ。各項目をこの値で割った最大値を posture_shift とし、1以上を「大きい」とする
     const POSTURE_LIMITS = { distance: 0.10, shiftCm: 5, rollDeg: 10 };
     const POSTURE_WINDOW_MS = 3000;    // 出題時の判定に使う直近の時間（一瞬の動きでは再キャリブレーションしない）
+    // 顔を動かすステップ: 中央の点を見たまま顔だけを動かしてもらい、「顔の向きの分を目が打ち消す」関係を学習する。
+    // 9点では目と顔が同じ割合で動きがちで、両者の寄与を分けられない（顔と目が逆向きのとき判定を外す）
+    // 顔の向きのステップ: 中央の点を見たまま、決まった向きに顔を向けて止めてもらう。
+    // 9点では目と顔が同じ割合で動きがちで、両者の寄与を分けられない（顔と目が逆向きのとき判定を外す）。
+    // 連続して動かしてもらう方式（v5）は、上下が難しくタイミングも分かりにくかったので、向きごとに止める方式にした
+    const HEAD_POSES = [
+      { key: 'left',  axis: 'yaw',   arrow: '←', label: '点を見たまま、顔を少しだけ左に向けてください' },
+      { key: 'right', axis: 'yaw',   arrow: '→', label: '点を見たまま、顔を少しだけ右に向けてください' },
+      { key: 'up',    axis: 'pitch', arrow: '↑', label: '点を見たまま、あごを少しだけ上げてください' },
+      { key: 'down',  axis: 'pitch', arrow: '↓', label: '点を見たまま、あごを少しだけ引いてください' }
+    ];
+    const HEAD_POSE_LEAD_MS = 1800;    // 指示を読んで顔を向けるまでの時間
+    const HEAD_POSE_HOLD_MS = 1500;    // 「そのまま」で測る時間
+    const HEAD_MIN_MOVE = { yaw: 0.06, pitch: 0.04 }; // 中央の点のときの顔の向きからこれ以上動いていれば使う
+    // 顔を大きく向けすぎると FaceMesh が虹彩・まぶたを正しく取れなくなる（実機で yaw 0.70 のとき目の値が逆向きになった）
+    const HEAD_MAX_MOVE = { yaw: 0.40, pitch: 0.45 };
+    // 顔の向きの行は9点より弱く効かせる。実機の記録2回で確認用の点の平均のずれが 0.26 / 0.35 → 0.21 / 0.26 になった
+    const HEAD_ROW_WEIGHT = 0.3;
     const QUICK_POINTS = 5;            // 簡易キャリブレーションで測る点（POINTS の先頭: 中央と四隅）
     const RECAL_PRIOR = 3.0;           // 簡易キャリブレーションで元の式からどれだけ離れにくくするか
 
@@ -1615,10 +1663,11 @@ if (GAZE_CALIBRATION) {
     ];
     // 検証用の点（各領域の内側）。expect はその点を見たときに出るべき判定
     const VALIDATION_POINTS = [
-      { expect: 'top_left',     label: '確認 1/4', fx: 0.25, fy: 0.25 },
-      { expect: 'bottom_right', label: '確認 2/4', fx: 0.75, fy: 0.75 },
-      { expect: 'top_right',    label: '確認 3/4', fx: 0.75, fy: 0.25 },
-      { expect: 'bottom_left',  label: '確認 4/4', fx: 0.25, fy: 0.75 }
+      { expect: 'top_left',     label: '確認', fx: 0.25, fy: 0.25 },
+      { expect: 'bottom_right', label: '確認', fx: 0.75, fy: 0.75 },
+      { expect: 'top_right',    label: '確認', fx: 0.75, fy: 0.25 },
+      { expect: 'bottom_left',  label: '確認', fx: 0.25, fy: 0.75 },
+      { expect: 'center',       label: '確認', fx: 0.5,  fy: 0.5 }
     ];
 
     const overlay    = document.getElementById('gaze-calib-overlay');
@@ -1630,6 +1679,8 @@ if (GAZE_CALIBRATION) {
     const target     = document.getElementById('gaze-calib-target');
     const ring       = document.getElementById('gaze-calib-ring');
     const label      = document.getElementById('gaze-calib-label');
+    const arrow      = document.getElementById('gaze-calib-arrow');
+    const progress   = document.getElementById('gaze-calib-progress');
     const statusTxt  = document.getElementById('gaze-calib-status-text');
     const badge      = document.getElementById('gaze-region-badge');
     const redoBtn    = document.getElementById('gaze-calib-redo');
@@ -1740,16 +1791,17 @@ if (GAZE_CALIBRATION) {
 
     // 標準化した特徴量 + 切片 でリッジ回帰（切片には正則化をかけない）。
     // prior を渡すと、0 ではなく prior の重みに近づける（簡易キャリブレーションで元の式を土台にするため）
-    function fitAxis(rows, targets, prior, strength) {
+    function fitAxis(rows, targets, prior, strength, weights) {
       const n = rows[0].length + 1;
       const lambda = prior ? strength : RIDGE;
       const A = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r === c && r < n - 1) ? lambda : 0));
       const b = Array.from({ length: n }, (_, r) => (prior && r < n - 1) ? lambda * prior[r] : 0);
       rows.forEach((row, i) => {
         const x = row.concat([1]);
+        const w = weights ? weights[i] : 1;
         for (let r = 0; r < n; r++) {
-          for (let c = 0; c < n; c++) A[r][c] += x[r] * x[c];
-          b[r] += x[r] * targets[i];
+          for (let c = 0; c < n; c++) A[r][c] += w * x[r] * x[c];
+          b[r] += w * x[r] * targets[i];
         }
       });
       return solveLinear(A, b);
@@ -1759,7 +1811,12 @@ if (GAZE_CALIBRATION) {
       return keys.map(k => (f[k] - m.mean[k]) / m.std[k]);
     }
 
-    function buildModel(measured, viewport) {
+    // measured: 9点（標準化と基準姿勢に使う）、extraRows: 顔の向きの行（重み HEAD_ROW_WEIGHT で回帰にだけ使う）。
+    // 顔の向きの行は値が9点より大きく外れるので、標準化に入れると9点の違いが小さく扱われてしまう
+    function buildModel(measured, viewport, extraRows) {
+      const extra = extraRows || [];
+      const rows = measured.concat(extra);
+      const weights = measured.map(() => 1).concat(extra.map(() => HEAD_ROW_WEIGHT));
       const mean = {}, std = {};
       FEATURE_KEYS.forEach(k => {
         const vals = measured.map(p => p.f[k]);
@@ -1768,8 +1825,8 @@ if (GAZE_CALIBRATION) {
         std[k] = sd > 1e-6 ? sd : 1;
       });
       const m = { version: MODEL_VERSION, mean: mean, std: std };
-      m.wx = fitAxis(measured.map(p => standardize(p.f, m, X_KEYS)), measured.map(p => p.u));
-      m.wy = fitAxis(measured.map(p => standardize(p.f, m, Y_KEYS)), measured.map(p => p.v));
+      m.wx = fitAxis(rows.map(p => standardize(p.f, m, X_KEYS)), rows.map(p => p.u), null, null, weights);
+      m.wy = fitAxis(rows.map(p => standardize(p.f, m, Y_KEYS)), rows.map(p => p.v), null, null, weights);
       if (!m.wx || !m.wy) return null;
       m.ref = {
         hx: median(measured.map(p => p.f.hx)),
@@ -1962,7 +2019,7 @@ if (GAZE_CALIBRATION) {
       target.style.left = px + 'px';
       target.style.top = py + 'px';
       // 指示文は点の内側（画面の中央寄り）に出す
-      label.textContent = 'ここを見てください（' + point.label + '）';
+      label.textContent = point.instruction || ('ここを見てください（' + point.label + '）');
       label.style.left = point.fx > 0.5 ? 'auto' : '24px';
       label.style.right = point.fx > 0.5 ? '24px' : 'auto';
       label.style.top = point.fy > 0.5 ? '-48px' : '24px';
@@ -2029,6 +2086,52 @@ if (GAZE_CALIBRATION) {
                n: collected.length, dropped: collected.length - kept.length };
     }
 
+    function setProgress(text) {
+      progress.textContent = text || '';
+      progress.style.display = text ? 'block' : 'none';
+    }
+
+    // 中央の点を見たまま、pose の向きに顔を向けて止めてもらう。
+    // 「準備（矢印と指示）」→「そのまま（輪が縮む）」の2段階で、タイミングが分かるようにする
+    async function measureHeadPose(pose, centerF, blinkBaseline, retry) {
+      placeTarget({ fx: 0.5, fy: 0.5, instruction: (retry ? retry + '：' : '') + pose.label });
+      label.classList.remove('is-hold');
+      arrow.textContent = pose.arrow;
+      arrow.className = 'gaze-calib-arrow is-' + pose.key;
+      arrow.style.display = 'block';
+      ring.classList.remove('is-collecting');
+      ring.style.setProperty('--collect-ms', HEAD_POSE_HOLD_MS + 'ms');
+      target.style.display = 'block';
+      await sleep(HEAD_POSE_LEAD_MS);
+
+      label.textContent = 'そのまま…';
+      label.classList.add('is-hold');
+      void ring.offsetWidth;
+      ring.classList.add('is-collecting');
+      const frames = [];
+      const frame = { time: null };
+      const baseline = median(blinkBaseline);
+      const begin = Date.now();
+      while (Date.now() - begin < HEAD_POSE_HOLD_MS) {
+        const f = readFeatures(tracker(), frame);
+        if (f && !isBlink(f, baseline)) frames.push(f);
+        await sleep(POLL_MS);
+      }
+      target.style.display = 'none';
+      arrow.style.display = 'none';
+      label.classList.remove('is-hold');
+
+      const result = { key: pose.key, axis: pose.axis, frames: frames.length, moved: null, used: false, retried: !!retry, row: null, problem: null };
+      if (frames.length < MIN_SAMPLES) { result.problem = 'frames'; return result; }
+      const f = medianOf(dropOutliers(frames), ALL_KEYS);
+      result.moved = Math.abs(f[pose.axis] - centerF[pose.axis]);
+      if (result.moved < HEAD_MIN_MOVE[pose.axis]) { result.problem = 'small'; return result; }
+      if (result.moved > HEAD_MAX_MOVE[pose.axis]) { result.problem = 'large'; return result; }
+      result.used = true;
+      result.row = { key: 'head_' + pose.key, u: 0, v: 0, f: f, n: frames.length };
+      return result;
+    }
+
     async function enterFullscreen() {
       if (document.fullscreenElement || !document.documentElement.requestFullscreen) return false;
       try {
@@ -2064,7 +2167,9 @@ if (GAZE_CALIBRATION) {
 
       const measured = [];
       let failed = null;
-      for (const point of POINTS) {
+      for (let i = 0; i < POINTS.length; i++) {
+        const point = POINTS[i];
+        setProgress('点を見る ' + (i + 1) + ' / ' + POINTS.length);
         const m = await measurePoint(point, blinkBaseline);
         if (!m) { failed = point; break; }
         measured.push(m);
@@ -2080,6 +2185,7 @@ if (GAZE_CALIBRATION) {
           .sort((a, b) => b.gap - a.gap)
           .slice(0, MAX_REMEASURE);
         for (const x of shifted) {
+          setProgress('姿勢が変わった点を測り直し');
           const m = await measurePoint(POINTS[x.i], blinkBaseline);
           if (!m) continue;
           // 測り直した値のほうが姿勢が中央値に近ければ置き換える
@@ -2090,12 +2196,30 @@ if (GAZE_CALIBRATION) {
         }
       }
 
+      // 顔の向きのステップ。動きが足りなければ1回だけ「もう少し大きく」でやり直す
+      const headPoses = [];
+      if (!failed) {
+        const centerF = (measured.find(p => p.key === 'center') || measured[0]).f;
+        for (let i = 0; i < HEAD_POSES.length; i++) {
+          setProgress('顔の向き ' + (i + 1) + ' / ' + HEAD_POSES.length);
+          let r = await measureHeadPose(HEAD_POSES[i], centerF, blinkBaseline, false);
+          if (!r.used) {
+            const hint = r.problem === 'large' ? 'もう少し小さく' : 'もう少し大きく';
+            r = await measureHeadPose(HEAD_POSES[i], centerF, blinkBaseline, hint);
+          }
+          headPoses.push(r);
+        }
+      }
+      const headRows = headPoses.filter(h => h.used).map(h => h.row);
+
       let built = null;
       const validation = [];
       if (!failed) {
-        built = buildModel(measured, viewport);
+        built = buildModel(measured, viewport, headRows);
         if (built) {
-          for (const point of VALIDATION_POINTS) {
+          for (let i = 0; i < VALIDATION_POINTS.length; i++) {
+            const point = VALIDATION_POINTS[i];
+            setProgress('確認 ' + (i + 1) + ' / ' + VALIDATION_POINTS.length);
             const m = await measurePoint(point, blinkBaseline);
             if (!m) { failed = point; break; }
             const pos = predict(built, m.f);
@@ -2106,6 +2230,7 @@ if (GAZE_CALIBRATION) {
         }
       }
 
+      setProgress('');
       if (enteredFullscreen && document.fullscreenElement) {
         try { await document.exitFullscreen(); } catch (e) {}
       }
@@ -2132,7 +2257,8 @@ if (GAZE_CALIBRATION) {
       model = built;
       recent = [];
       const record = { time: Date.now(), model: model, viewport: viewport, points: measured, validation: validation,
-                       remeasured: remeasured };
+                       remeasured: remeasured,
+                       headPoses: headPoses };
       try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (e) {}
       if (tracker()) {
         tracker().addTimestamp('gaze_calibration',
@@ -2141,8 +2267,12 @@ if (GAZE_CALIBRATION) {
       }
       setStatus();
 
-      const summary = '確認用の4点のうち <strong>' + hits + '点</strong> で見ている領域を正しく判定できました' +
-                      '（平均のずれ: 画面サイズの約' + Math.round(meanError / 2 * 100) + '%）。';
+      const POSE_NAMES = { left: '左', right: '右', up: '上', down: '下' };
+      const headSkipped = headPoses.filter(h => !h.used).map(h => POSE_NAMES[h.key]);
+      const summary = '確認用の' + validation.length + '点のうち <strong>' + hits + '点</strong> で見ている領域を正しく判定できました' +
+                      '（平均のずれ: 画面サイズの約' + Math.round(meanError / 2 * 100) + '%）。' +
+                      (headSkipped.length ? '<br><small>顔を' + headSkipped.join('・') + 'に向けるステップで顔の動きが小さかったため、' +
+                        'その分は使っていません。顔をその向きに向けたまま見ると判定がずれることがあります。</small>' : '');
       if (model.quality === 'good') {
         showPanel('キャリブレーションが完了しました。<br>' + summary,
                   { label: '動画へ進む', action: closeOverlay }, { label: 'やり直す', action: runCalibration }, false, true);
@@ -2179,11 +2309,14 @@ if (GAZE_CALIBRATION) {
       const blinkBaseline = [];
       const measured = [];
       let failed = null;
-      for (const point of POINTS.slice(0, QUICK_POINTS)) {
+      for (let i = 0; i < QUICK_POINTS; i++) {
+        const point = POINTS[i];
+        setProgress('合わせ直し ' + (i + 1) + ' / ' + QUICK_POINTS);
         const m = await measurePoint(point, blinkBaseline);
         if (!m) { failed = point; break; }
         measured.push(m);
       }
+      setProgress('');
       if (enteredFullscreen && document.fullscreenElement) {
         try { await document.exitFullscreen(); } catch (e) {}
       }
