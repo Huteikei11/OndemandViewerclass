@@ -1485,6 +1485,7 @@ if (RECORD_GAZE) {
 // 画面上の位置（中央 = 0、画面の端 = ±1）を推定する式を作る。
 //   - 目の位置: 目頭と目尻を結ぶ線を基準にした虹彩の位置（目の幅で割るので距離の影響を受けにくい）
 //   - 顔の向き: 3D ランドマークから求めた顔の正面方向
+//   - まぶたの開き: 下を見るとまぶたが下がるので、上下の判定に使う（目の位置だけでは上下の差が小さい）
 //   - 頭の位置と距離: キャリブレーション時からのずれを、両目の間隔（約6.3cm）を物差しにして補正する
 // 作った式は検証用の4点で確かめてから使う。
 const GAZE_CALIBRATION = <%= @video.gaze_calibration? ? 'true' : 'false' %>;
@@ -1493,7 +1494,7 @@ if (GAZE_CALIBRATION) {
     if (window.__gazeRegionTimer) clearInterval(window.__gazeRegionTimer);
 
     const STORAGE_KEY = 'gazeCalibration_<%= @video.id %>';
-    const MODEL_VERSION = 2;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
+    const MODEL_VERSION = 3;           // 特徴量を変えたら上げる（古い保存結果を使わないため）
     const STORAGE_MAX_AGE_MS = 30 * 60 * 1000; // 同じタブで30分以内なら再キャリブレーションを省略
     const DOT_INSET_PX = 48;           // 端の点を画面の縁からどれだけ内側に置くか
     const MIN_SETTLE_MS = 500;         // 点が出てから最低限待つ時間
@@ -1516,7 +1517,13 @@ if (GAZE_CALIBRATION) {
     const REGION_SAMPLE_MS = 100;
     const SMOOTHING = 5;               // 判定に使う直近サンプル数（100ms × 5）
     const GOOD_ERROR = 0.4;            // 検証の平均誤差（画面中央から端までを 1 とした距離）がこれ以下なら良好
-    const FEATURE_KEYS = ['eh', 'ev', 'yaw', 'pitch'];
+    // 左右と上下で使う特徴量を分ける（9点しかないので、式を小さくしたほうが安定する）。
+    // 実機の記録で1点ずつ抜いて試し、上下の誤差が 0.43 → 0.22 / 0.70 → 0.55 に下がった組み合わせ
+    const X_KEYS = ['eh', 'yaw'];
+    const Y_KEYS = ['ev', 'open', 'pitch', 'eh'];
+    const FEATURE_KEYS = ['eh', 'ev', 'yaw', 'pitch', 'open'];
+    const POSTURE_TOLERANCE = 0.08;    // 両目の間隔が中央値からこれ以上ずれた点は姿勢が変わったとみなして測り直す
+    const MAX_REMEASURE = 2;
 
     const LABELS = {
       center: '画面中央', top_left: '左上', top_right: '右上', bottom_left: '左下', bottom_right: '右下',
@@ -1668,8 +1675,8 @@ if (GAZE_CALIBRATION) {
       return solveLinear(A, b);
     }
 
-    function standardize(f, m) {
-      return FEATURE_KEYS.map(k => (f[k] - m.mean[k]) / m.std[k]);
+    function standardize(f, m, keys) {
+      return keys.map(k => (f[k] - m.mean[k]) / m.std[k]);
     }
 
     function buildModel(measured, viewport) {
@@ -1681,9 +1688,8 @@ if (GAZE_CALIBRATION) {
         std[k] = sd > 1e-6 ? sd : 1;
       });
       const m = { version: MODEL_VERSION, mean: mean, std: std };
-      const rows = measured.map(p => standardize(p.f, m));
-      m.wx = fitAxis(rows, measured.map(p => p.u));
-      m.wy = fitAxis(rows, measured.map(p => p.v));
+      m.wx = fitAxis(measured.map(p => standardize(p.f, m, X_KEYS)), measured.map(p => p.u));
+      m.wy = fitAxis(measured.map(p => standardize(p.f, m, Y_KEYS)), measured.map(p => p.v));
       if (!m.wx || !m.wy) return null;
       m.ref = {
         hx: median(measured.map(p => p.f.hx)),
@@ -1696,9 +1702,10 @@ if (GAZE_CALIBRATION) {
     }
 
     function predict(m, f) {
-      const z = standardize(f, m).concat([1]);
-      let u = z.reduce((sum, v, i) => sum + v * m.wx[i], 0);
-      let v = z.reduce((sum, val, i) => sum + val * m.wy[i], 0);
+      const zx = standardize(f, m, X_KEYS).concat([1]);
+      const zy = standardize(f, m, Y_KEYS).concat([1]);
+      let u = zx.reduce((sum, val, i) => sum + val * m.wx[i], 0);
+      let v = zy.reduce((sum, val, i) => sum + val * m.wy[i], 0);
       // 画面に近づくと、同じ目の動きでも画面上の移動量は小さくなる
       const distanceScale = m.ref.iod / f.iod;
       u *= distanceScale;
@@ -1856,6 +1863,26 @@ if (GAZE_CALIBRATION) {
         measured.push(m);
       }
 
+      // 測定中に前のめりになる等で姿勢が変わった点は、最後にもう一度測る
+      const remeasured = [];
+      if (!failed) {
+        const iodMedian = median(measured.map(p => p.f.iod));
+        const shifted = measured
+          .map((p, i) => ({ i: i, gap: Math.abs(p.f.iod / iodMedian - 1) }))
+          .filter(x => x.gap > POSTURE_TOLERANCE)
+          .sort((a, b) => b.gap - a.gap)
+          .slice(0, MAX_REMEASURE);
+        for (const x of shifted) {
+          const m = await measurePoint(POINTS[x.i], blinkBaseline);
+          if (!m) continue;
+          // 測り直した値のほうが姿勢が中央値に近ければ置き換える
+          if (Math.abs(m.f.iod / iodMedian - 1) < x.gap) {
+            remeasured.push({ key: m.key, before: measured[x.i].f.iod, after: m.f.iod });
+            measured[x.i] = m;
+          }
+        }
+      }
+
       let built = null;
       const validation = [];
       if (!failed) {
@@ -1865,7 +1892,8 @@ if (GAZE_CALIBRATION) {
             const m = await measurePoint(point, blinkBaseline);
             if (!m) { failed = point; break; }
             const pos = predict(built, m.f);
-            validation.push({ expect: point.expect, got: regionOf(pos),
+            // 特徴量も残しておくと、後から特徴量の組み合わせを見直すときに使える
+            validation.push({ expect: point.expect, got: regionOf(pos), f: m.f,
                               error: Math.hypot(pos.u - m.u, pos.v - m.v), target: { u: m.u, v: m.v }, predicted: pos });
           }
         }
@@ -1896,7 +1924,8 @@ if (GAZE_CALIBRATION) {
 
       model = built;
       recent = [];
-      const record = { time: Date.now(), model: model, viewport: viewport, points: measured, validation: validation };
+      const record = { time: Date.now(), model: model, viewport: viewport, points: measured, validation: validation,
+                       remeasured: remeasured };
       try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (e) {}
       if (tracker()) {
         tracker().addTimestamp('gaze_calibration',
