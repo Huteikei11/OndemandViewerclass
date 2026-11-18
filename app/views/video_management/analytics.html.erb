@@ -284,6 +284,21 @@
                     </div>
                   </div>
 
+                  <!-- 点の色（集中度 / 視線の領域） -->
+                  <div class="mt-3 mb-3 p-3 border rounded bg-light">
+                    <div class="fw-semibold small mb-2">点の色</div>
+                    <div class="d-flex flex-wrap align-items-center gap-3">
+                      <div class="btn-group btn-group-sm" role="group" aria-label="点の色分け">
+                        <button type="button" class="btn btn-outline-secondary active" data-st-color-mode="score">集中度</button>
+                        <button type="button" class="btn btn-outline-secondary" data-st-color-mode="region">視線の領域</button>
+                      </div>
+                      <div id="stColorLegend" class="d-flex flex-wrap gap-3 small"></div>
+                    </div>
+                    <div class="text-muted mt-1" style="font-size:0.76rem;">
+                      視線の領域は、キャリブレーションして視線データを記録したセッションだけに付きます。各点の直前5秒間に最も多く見ていた領域で色分けします（四隅の領域は「画面の中」）。
+                    </div>
+                  </div>
+
                   <!-- DB分類フィルター -->
                   <div class="mt-3 mb-3 p-3 border rounded bg-light">
                     <div class="fw-semibold small mb-2">DB分類で絞り込み</div>
@@ -2608,6 +2623,66 @@ if (typeof scoreTimelineAbortController === 'undefined') {
   var scoreTimelineAbortController = null;
 }
 
+// ===== 集中スコア推移の点の色（集中度 / 視線の領域） =====
+// 視線の領域は3つ（画面中央・画面の中・画面外）+ 判定なし。色は色覚の多様性の検証済み
+var ST_SCORE_STYLES = [
+  { max: 25,  color: '#dc3545', label: '0-25' },
+  { max: 50,  color: '#fd7e14', label: '26-50' },
+  { max: 75,  color: '#ffc107', label: '51-75' },
+  { max: 100, color: '#28a745', label: '76-100' }
+];
+var ST_REGION_STYLES = {
+  center:  { color: '#2a78d6', label: '画面中央' },
+  inside:  { color: '#1baf7a', label: '画面の中' },
+  outside: { color: '#eb6834', label: '画面外' },
+  none:    { color: '#898781', label: '判定なし（顔未検出・記録なし）' }
+};
+if (typeof window.stColorMode === 'undefined') window.stColorMode = 'score';
+
+function scoreTimelinePointColor(point) {
+  if (window.stColorMode === 'region') return ST_REGION_STYLES[point.region || 'none'].color;
+  const s = point.score || 0;
+  return (ST_SCORE_STYLES.find(x => s <= x.max) || ST_SCORE_STYLES[3]).color;
+}
+
+function renderScoreTimelineColorLegend() {
+  const el = document.getElementById('stColorLegend');
+  if (!el) return;
+  const items = window.stColorMode === 'region'
+    ? ['center', 'inside', 'outside', 'none'].map(k => ST_REGION_STYLES[k])
+    : ST_SCORE_STYLES.map(x => ({ color: x.color, label: '集中度 ' + x.label }));
+  el.innerHTML = '';
+  items.forEach(item => {
+    const span = document.createElement('span');
+    const sw = document.createElement('span');
+    sw.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px;background:' + item.color;
+    span.appendChild(sw);
+    span.appendChild(document.createTextNode(item.label));
+    el.appendChild(span);
+  });
+}
+
+function applyScoreTimelineColorMode(mode) {
+  window.stColorMode = mode;
+  document.querySelectorAll('[data-st-color-mode]').forEach(b => b.classList.toggle('active', b.dataset.stColorMode === mode));
+  renderScoreTimelineColorLegend();
+  const chart = typeof chartInstances !== 'undefined' && chartInstances.scoreTimeline;
+  if (!chart) return;
+  chart.data.datasets.forEach(ds => {
+    if (!ds.isScoreLine) return;
+    ds.pointBackgroundColor = ds.data.map(scoreTimelinePointColor);
+    ds.pointBorderColor = ds.data.map(scoreTimelinePointColor);
+  });
+  chart.update('none');
+}
+
+document.addEventListener('click', function(e) {
+  const btn = e.target.closest('[data-st-color-mode]');
+  if (btn) applyScoreTimelineColorMode(btn.dataset.stColorMode);
+});
+document.addEventListener('DOMContentLoaded', renderScoreTimelineColorLegend);
+document.addEventListener('turbo:load', renderScoreTimelineColorLegend);
+
 // チャンク読み込み（512MB 制約対応）
 async function loadScoreTimelineChunks(initialData, pagination) {
   let allData = initialData;
@@ -3297,6 +3372,7 @@ function initializeAnalyticsCharts() {
         y: point.video_time || 0,
         score: point.y,
         video_time: point.video_time,
+        region: point.r || null,
         color: getColorByScore(point.y)
       }));
       
@@ -3311,11 +3387,12 @@ function initializeAnalyticsCharts() {
         tension: 0,
         pointRadius: 1,
         pointHoverRadius: 5,
-        pointBackgroundColor: sessionData.map(d => d.color),
-        pointBorderColor: sessionData.map(d => d.color),
+        pointBackgroundColor: sessionData.map(d => scoreTimelinePointColor(d)),
+        pointBorderColor: sessionData.map(d => scoreTimelinePointColor(d)),
         order: 2,
         sessionId: session.session_id,
-        userId: session.user_id // ユーザーIDも保存
+        userId: session.user_id, // ユーザーIDも保存
+        isScoreLine: true
       });
       
       // このセッションに属するデータセットのインデックスを記録
@@ -3677,7 +3754,8 @@ function initializeAnalyticsCharts() {
                 
                 // 集中スコアラインの場合
                 const score = point.score !== undefined ? point.score : 0;
-                return `${context.dataset.label} - 集中度: ${score.toFixed(1)}点 | 動画: ${videoMinutes}:${videoSeconds.toString().padStart(2, '0')}`;
+                const regionText = point.region ? ` | 視線: ${ST_REGION_STYLES[point.region].label}` : '';
+                return `${context.dataset.label} - 集中度: ${score.toFixed(1)}点${regionText} | 動画: ${videoMinutes}:${videoSeconds.toString().padStart(2, '0')}`;
               },
               title: function(context) {
                 const minutes = Math.floor(context[0].parsed.x / 60);

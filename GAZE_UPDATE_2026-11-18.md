@@ -43,14 +43,21 @@
 - 以前のメモリ対策の変更（コミット 5b6cb04）で、ページに埋め込むマーカーデータが空のままになり、「速い問題確認」のマーカーが表示されなくなっていた（「素早い回答・普通・遅延」は別の処理で表示されていた）。
 - 集中スコア推移を後から読み込むデータ（`get_chart_data` の `score_timeline`）に「速い問題確認」と「問題パネルを見た」を含め、グラフ側でそこから組み立てるようにした。
 
+### 6. 集中スコア推移の点の色を「集中度 / 視線の領域」で切り替え
+- 分析画面の集中スコア推移のタブに「点の色」の切り替え（集中度 / 視線の領域）と凡例を追加。
+- 視線の領域は3パターン: **画面中央**（青）／**画面の中**（緑。四隅の4領域）／**画面外**（橙）。顔未検出・視線データのない時間は「判定なし」（灰色）。
+- 各点に、直前5秒間（集中度の判定と同じ窓）に最も多く見ていた領域を割り当てる。視線の領域が記録されていないセッションの点はすべて「判定なし」。
+- ツールチップに「視線: ○○」を追加。
+- 確認: 実際の視線データがあるセッション（232点）で、すべての点が同じ規則で別に計算した結果と一致。切り替え・凡例・ツールチップの表示を確認。
+
 ## 変更したファイル
 
 | ファイル | 内容 |
 |---|---|
 | [app/views/videos/player.html.erb](app/views/videos/player.html.erb) | 集中度の計算（`determineConcentrationLevelCalibrated`）、記録への `sx/sy/svx/svy` 追加、推定位置の速度、要素を見たかの判定（`gazeRegion.watchElement`）、問題パネルの監視と `question_gaze` の記録 |
-| [app/controllers/video_management_controller.rb](app/controllers/video_management_controller.rb) | 新しい列の保存・CSV・視線グラフ用データ、集中スコア推移のマーカーデータ、視線グラフの縦線に `question_gaze` |
+| [app/controllers/video_management_controller.rb](app/controllers/video_management_controller.rb) | 新しい列の保存・CSV・視線グラフ用データ、集中スコア推移のマーカーデータと各点の視線の領域（`gaze_region_lookup`）、視線グラフの縦線に `question_gaze` |
 | [app/views/video_management/_gaze_chart.html.erb](app/views/video_management/_gaze_chart.html.erb) | 視線マップと色分けの切り替え、キャリブレーション後の値での位置・速度グラフ |
-| [app/views/video_management/analytics.html.erb](app/views/video_management/analytics.html.erb) | 集中スコア推移のマーカー（問題パネルを見た、速い問題確認の修正） |
+| [app/views/video_management/analytics.html.erb](app/views/video_management/analytics.html.erb) | 集中スコア推移のマーカー（問題パネルを見た、速い問題確認の修正）、点の色の切り替え（集中度 / 視線の領域） |
 | [db/migrate/20261118000000_add_screen_gaze_to_gaze_samples.rb](db/migrate/20261118000000_add_screen_gaze_to_gaze_samples.rb) | `gaze_samples` に `screen_x`, `screen_y`, `screen_vx`, `screen_vy` |
 | [GAZE_CALIBRATION.md](GAZE_CALIBRATION.md) | 「7. 推定位置の使い道」を追加、評価の記録・変更履歴を更新 |
 

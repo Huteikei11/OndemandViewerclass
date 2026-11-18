@@ -384,9 +384,11 @@ class VideoManagementController < ApplicationController
         events = session.timestamp_events.where.not(concentration_score: nil).order(:session_elapsed)
         next unless events.any?  # データがない場合はスキップ
 
+        region_at = gaze_region_lookup(session)
         {
           label: "#{session.user.email.split('@').first} (#{session.session_start_time.strftime('%m/%d')} ID:#{session.id})",
-          data: events.map { |e| { x: e.session_elapsed.round(1), y: e.concentration_score, video_time: e.video_time } },
+          # r: その時点の直前5秒間に見ていた領域（center / inside / outside / none）。視線の記録がないセッションは nil
+          data: events.map { |e| { x: e.session_elapsed.round(1), y: e.concentration_score, video_time: e.video_time, r: region_at&.call(e.session_elapsed) } },
           session_id: session.id,
           user_id: session.user_id,
           user_email: session.user.email,
@@ -2071,6 +2073,33 @@ class VideoManagementController < ApplicationController
   def check_management_permission
     unless current_user.can_manage_video?(@video)
       redirect_to root_path, alert: "この動画を管理する権限がありません。"
+    end
+  end
+
+  # 集中スコア推移の点の色分け用。gaze_region を3つにまとめる（四隅の領域は「画面の中」）
+  GAZE_REGION_GROUPS = {
+    "center" => "center",
+    "top_left" => "inside", "top_right" => "inside", "bottom_left" => "inside", "bottom_right" => "inside",
+    "off_top" => "outside", "off_bottom" => "outside", "off_left" => "outside", "off_right" => "outside",
+    "no_face" => "none"
+  }.freeze
+  GAZE_REGION_WINDOW_SEC = 5.0 # 集中度の点（5秒ごと）と同じく、直前5秒間で最も多かった分類を使う
+
+  # セッションの視線データから「経過時間 → 直前5秒間に見ていた領域の分類」を返す関数を作る。
+  # 領域の判定結果がないセッションは nil
+  def gaze_region_lookup(session)
+    rows = session.gaze_samples.where.not(gaze_region: nil).where.not(session_elapsed: nil)
+                  .order(:session_elapsed).pluck(:session_elapsed, :gaze_region)
+    return nil if rows.empty?
+
+    times = rows.map(&:first)
+    lambda do |elapsed|
+      return nil if elapsed.nil?
+      from = times.bsearch_index { |t| t >= elapsed - GAZE_REGION_WINDOW_SEC } || times.size
+      to = (times.bsearch_index { |t| t > elapsed } || times.size) - 1
+      return nil if to < from
+      counts = rows[from..to].each_with_object(Hash.new(0)) { |(_, rg), h| h[GAZE_REGION_GROUPS[rg] || "none"] += 1 }
+      counts.max_by { |_, n| n }.first
     end
   end
 
