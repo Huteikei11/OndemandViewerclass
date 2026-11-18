@@ -2896,6 +2896,12 @@ function createSessionToggles(chartType, datasets) {
                 <label class="form-check-label" for="${chartType}_response_markers">
                   <span style="color: #ffc0cb;">▲</span><span style="color: #ff69b4;">○</span><span style="color: #c71585;">◆</span> <strong>反応速度マーカー（ピンク系）を表示</strong>
                 </label>
+                <div class="small text-muted ms-1">
+                  回答: <span style="color: #ff65B2;">▲</span>素早い <span style="color: #ff007F;">●</span>普通 <span style="color: #98004c;">◆</span>遅延 ／
+                  <span style="color: #198754;">■</span>「問題を表示」押下 ／
+                  <span style="color: #0d6efd;">✕</span>問題パネルを見た ／
+                  <span style="color: #17a2b8;">★</span>速い問題確認
+                </div>
               </div>
             </div>
             <button class="btn btn-danger btn-sm" onclick="deleteSelectedSessions('${chartType}')">
@@ -3352,6 +3358,7 @@ function initializeAnalyticsCharts() {
     const responseSlowColor = '#98004c'; // 薄暗いピンク色（遅延用）
     const quickCheckColor = '#17a2b8'; // 水色（速い問題確認用）
     const questionGazeColor = '#0d6efd'; // 青（問題パネルを見た：キャリブレーション後の視線で判定）
+    const questionRevealColor = '#198754'; // 緑（「問題を表示」ボタンを押した）
 
     // 集中度スコアで色を決定する関数
     const getColorByScore = (score) => {
@@ -3509,7 +3516,7 @@ function initializeAnalyticsCharts() {
         if (session.response_markers.quick && session.response_markers.quick.length > 0) {
           console.log(`  ✓ quick: ${session.response_markers.quick.length}件`);
           session.response_markers.quick.forEach(point => {
-            allResponses.push({ x: point.time, y: point.video_time || 0, style: 'triangle', type: '素早い回答', color: '#ff65B2' });
+            allResponses.push({ x: point.time, y: point.video_time || 0, response_time: point.response_time, style: 'triangle', type: '素早い回答', color: '#ff65B2' });
           });
         }
         
@@ -3517,7 +3524,7 @@ function initializeAnalyticsCharts() {
         if (session.response_markers.normal && session.response_markers.normal.length > 0) {
           console.log(`  ✓ normal: ${session.response_markers.normal.length}件`);
           session.response_markers.normal.forEach(point => {
-            allResponses.push({ x: point.time, y: point.video_time || 0, style: 'circle', type: '回答速度普通', color: '#ff007F' });
+            allResponses.push({ x: point.time, y: point.video_time || 0, response_time: point.response_time, style: 'circle', type: '回答速度普通', color: '#ff007F' });
           });
         }
         
@@ -3525,7 +3532,7 @@ function initializeAnalyticsCharts() {
         if (session.response_markers.slow && session.response_markers.slow.length > 0) {
           console.log(`  ✓ slow: ${session.response_markers.slow.length}件`);
           session.response_markers.slow.forEach(point => {
-            allResponses.push({ x: point.time, y: point.video_time || 0, style: 'rectRot', type: '回答遅延', color: '#98004c' });
+            allResponses.push({ x: point.time, y: point.video_time || 0, response_time: point.response_time, style: 'rectRot', type: '回答遅延', color: '#98004c' });
           });
         }
         
@@ -3557,11 +3564,12 @@ function initializeAnalyticsCharts() {
       const toPoints = list => (list || []).map(m => ({ x: Math.round(m.time * 10) / 10, y: m.video_time, description: m.description, details: m.details }));
       const lazyMarkers = session.response_markers || {};
       const resp = responseTimeMarkers.find(r => r.session_id === session.session_id) ||
-        ((lazyMarkers.quick_check || []).length || (lazyMarkers.question_gaze || []).length ? {
+        ((lazyMarkers.quick_check || []).length || (lazyMarkers.question_gaze || []).length || (lazyMarkers.question_reveal || []).length ? {
           session_id: session.session_id,
           label: session.label,
           quick_check: toPoints(lazyMarkers.quick_check),
-          question_gaze: toPoints(lazyMarkers.question_gaze)
+          question_gaze: toPoints(lazyMarkers.question_gaze),
+          question_reveal: toPoints(lazyMarkers.question_reveal)
         } : null);
       console.log(`[反応速度デバッグ] セッション ${session.session_id} のマーカー検索結果:`, resp);
       if (resp) {
@@ -3599,6 +3607,13 @@ function initializeAnalyticsCharts() {
           });
         }
         
+        // 「問題を表示」ボタンを押したマーカー（角の丸い四角、緑）
+        if (resp.question_reveal && resp.question_reveal.length > 0) {
+          resp.question_reveal.forEach(point => {
+            allResponses.push({ ...point, style: 'rectRounded', type: '「問題を表示」押下', color: questionRevealColor });
+          });
+        }
+
         // 問題パネルを見たマーカー（十字＋、青）
         if (resp.question_gaze && resp.question_gaze.length > 0) {
           resp.question_gaze.forEach(point => {
@@ -3739,6 +3754,14 @@ function initializeAnalyticsCharts() {
                     ];
                   }
                   
+                  if (point.type === '「問題を表示」押下') {
+                    const rt = point.details && point.details.reactionTimeS;
+                    return [
+                      `${responseType} | 動画: ${videoMinutes}:${videoSeconds.toString().padStart(2, '0')}`,
+                      `問題時刻から: ${rt != null ? Number(rt).toFixed(1) : 'N/A'} 秒`
+                    ];
+                  }
+
                   if (point.type === '問題パネルを見た' && point.details) {
                     const t = point.details.timeFromDisplayS;
                     return [

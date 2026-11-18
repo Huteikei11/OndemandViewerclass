@@ -397,25 +397,32 @@ class VideoManagementController < ApplicationController
               {
                 time: e.session_elapsed,
                 video_time: e.video_time,
-                description: e.description
+                description: e.description,
+                response_time: ((JSON.parse(e.additional_data)["responseTime"] rescue nil))
               }
             },
             normal: session.timestamp_events.where(event_type: "response_normal").map { |e|
               {
                 time: e.session_elapsed,
                 video_time: e.video_time,
-                description: e.description
+                description: e.description,
+                response_time: ((JSON.parse(e.additional_data)["responseTime"] rescue nil))
               }
             },
             slow: session.timestamp_events.where(event_type: "response_slow").map { |e|
               {
                 time: e.session_elapsed,
                 video_time: e.video_time,
-                description: e.description
+                description: e.description,
+                response_time: ((JSON.parse(e.additional_data)["responseTime"] rescue nil))
               }
             },
             # 速い問題確認・問題パネルを見た（ツールチップに詳細を出すため additional_data も渡す）
             quick_check: session.timestamp_events.where(event_type: "quick_question_check").where.not(video_time: nil).map { |e|
+              { time: e.session_elapsed, video_time: e.video_time, description: e.description, details: (JSON.parse(e.additional_data) rescue {}) }
+            },
+            # 「問題を表示」ボタンを押した時刻（ボタン方式の動画のみ）
+            question_reveal: session.timestamp_events.where(event_type: "question_reveal").where.not(video_time: nil).map { |e|
               { time: e.session_elapsed, video_time: e.video_time, description: e.description, details: (JSON.parse(e.additional_data) rescue {}) }
             },
             question_gaze: session.timestamp_events.where(event_type: "question_gaze").where.not(video_time: nil).map { |e|
