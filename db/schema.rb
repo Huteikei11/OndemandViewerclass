@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_17_010000) do
+ActiveRecord::Schema[8.0].define(version: 2026_11_18_000000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -56,6 +56,10 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_17_010000) do
     t.float "distance_ratio"
     t.float "head_shift_cm"
     t.float "head_roll_deg"
+    t.float "screen_x"
+    t.float "screen_y"
+    t.float "screen_vx"
+    t.float "screen_vy"
     t.index ["learning_session_id", "recorded_at_ms"], name: "index_gaze_samples_on_learning_session_id_and_recorded_at_ms"
     t.index ["learning_session_id"], name: "index_gaze_samples_on_learning_session_id"
   end

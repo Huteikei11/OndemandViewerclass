@@ -14,6 +14,10 @@
   .gaze-viz .gaze-region-share .bar-track { height: 10px; background: #f1f0ec; border-radius: 0 4px 4px 0; }
   .gaze-viz .gaze-region-share .bar { height: 10px; background: #2a78d6; border-radius: 0 4px 4px 0; }
   .gaze-viz .gaze-region-share .pct { text-align: right; color: #0b0b0b; }
+  .gaze-viz .gaze-map-legend { color: var(--gaze-text); font-size: 0.8rem; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .gaze-viz .gaze-map-legend .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .gaze-viz .gaze-map-legend .ramp { display: inline-block; width: 140px; height: 10px; border-radius: 4px; vertical-align: -1px; margin: 0 6px;
+    background: linear-gradient(to right, #86b6ef, #3987e5, #1c5cab, #0d366b); }
 </style>
 
 <div class="modal fade" id="gazeChartModal" tabindex="-1">
@@ -31,10 +35,23 @@
         <div id="gazeChartBody" style="display:none;">
           <div id="gazeChartSummary" class="gaze-summary d-flex flex-wrap gap-4 mb-3"></div>
 
-          <div class="gaze-chart-title">視線の位置（中央 = 0）</div>
+          <div id="gazeMapSection" style="display:none;">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+              <div class="gaze-chart-title mb-0">視線マップ（キャリブレーション後に推定した画面上の位置）</div>
+              <div class="btn-group btn-group-sm" role="group" aria-label="点の色分け">
+                <button type="button" class="btn btn-outline-secondary active" data-gaze-map-mode="concentration">集中度で色分け</button>
+                <button type="button" class="btn btn-outline-secondary" data-gaze-map-mode="region">見ている領域で色分け</button>
+              </div>
+            </div>
+            <div style="position:relative; max-width: 760px; margin: 0 auto;"><canvas id="gazeMapChart"></canvas></div>
+            <div id="gazeMapLegend" class="gaze-map-legend mt-1"></div>
+            <small class="text-muted d-block mb-3">実線の枠が画面、点線は「画面外」と判定する境目です（画面の端から少し外までは隣の領域として判定します）。</small>
+          </div>
+
+          <div class="gaze-chart-title" id="gazePositionTitle">視線の位置（中央 = 0）</div>
           <div style="position:relative; height:260px;"><canvas id="gazePositionChart"></canvas></div>
 
-          <div class="gaze-chart-title mt-3">視線の速度（px/秒）</div>
+          <div class="gaze-chart-title mt-3" id="gazeVelocityTitle">視線の速度（px/秒）</div>
           <div style="position:relative; height:220px;"><canvas id="gazeVelocityChart"></canvas></div>
 
           <div id="gazeRegionSection" style="display:none;">
@@ -62,7 +79,16 @@
 (function() {
   var GAP_SECONDS = 1.5; // サンプル間隔がこれを超えたら線を切る
   var COLORS = { x: '#2a78d6', y: '#eb6834', text: '#52514e', grid: '#e7e6e2', marker: '#52514e' };
-  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [], gaze_recalibration: [10, 3, 2, 3] };
+  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [], gaze_recalibration: [10, 3, 2, 3], question_gaze: [4, 2, 1, 2] };
+  // 視線マップの色。領域: 画面内の5領域はカテゴリ色（固定の順番）、画面外は4方向をまとめて灰色。
+  // 集中度: 青の単色の濃淡（薄い = 低い、濃い = 高い）
+  var REGION_GROUPS = ['center', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'off'];
+  var REGION_COLORS = { center: '#2a78d6', top_left: '#eb6834', top_right: '#1baf7a', bottom_left: '#eda100', bottom_right: '#e87ba4', off: '#898781' };
+  var SCORE_RAMP = ['#86b6ef', '#6da7ec', '#5598e7', '#3987e5', '#2a78d6', '#256abf', '#1c5cab', '#184f95', '#104281', '#0d366b'];
+  var MAP_LIMIT = 1.6;      // 画面の端（±1）の外をどこまで描くか
+  var MAP_MAX_POINTS = 4000;
+  var mapChart = null;
+  var mapMode = 'concentration';
   var dataUrl = '<%= video_management_session_gaze_path(video_id: @video, session_id: "PLACEHOLDER") %>';
   var csvUrl  = '<%= video_management_export_gaze_samples_path(video_id: @video, format: :csv) %>';
   var charts  = [];
@@ -74,6 +100,7 @@
   function destroyCharts() {
     charts.forEach(function(c) { c.destroy(); });
     charts = [];
+    if (mapChart) { mapChart.destroy(); mapChart = null; }
   }
 
   function formatVideoTime(sec) {
@@ -178,7 +205,7 @@
                 return raw.x.toFixed(1) + '秒（動画 ' + formatVideoTime(raw.vt) + '）';
               },
               label: function(item) {
-                return item.dataset.label + ': ' + item.parsed.y.toFixed(1) + config.unit;
+                return item.dataset.label + ': ' + item.parsed.y.toFixed(config.digits || 1) + config.unit;
               }
             }
           },
@@ -315,20 +342,177 @@
     });
   }
 
+  function regionGroup(rg) {
+    if (!rg || rg === 'no_face') return null;
+    return rg.indexOf('off_') === 0 ? 'off' : rg;
+  }
+
+  function scoreColor(cs) {
+    if (cs == null) return '#898781';
+    var i = Math.floor(Math.max(0, Math.min(99.9, cs)) / 100 * SCORE_RAMP.length);
+    return SCORE_RAMP[i];
+  }
+
+  function mapPointColor(p) {
+    if (!p) return '#898781';
+    var c = mapMode === 'region' ? (REGION_COLORS[regionGroup(p.rg)] || '#898781') : scoreColor(p.cs);
+    return c + 'b3'; // 点が重なるので少し透かす
+  }
+
+  // 画面の枠・中央の範囲・上下左右の境目と、各領域の名前を描く（判定と同じ基準）
+  var mapFramePlugin = {
+    id: 'gazeMapFrame',
+    beforeDatasetsDraw: function(chart, args, options) {
+      var x = chart.scales.x, y = chart.scales.y, ctx = chart.ctx;
+      var px = function(u) { return x.getPixelForValue(u); }, py = function(v) { return y.getPixelForValue(v); };
+      var c = options.centerZone;
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px(-1), py(-1), px(1) - px(-1), py(1) - py(-1));
+      ctx.strokeStyle = '#898781';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px(-1), py(-1), px(1) - px(-1), py(1) - py(-1));
+      ctx.strokeStyle = '#c9c8c2';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px(0), py(-1)); ctx.lineTo(px(0), py(-c));
+      ctx.moveTo(px(0), py(c));  ctx.lineTo(px(0), py(1));
+      ctx.moveTo(px(-1), py(0)); ctx.lineTo(px(-c), py(0));
+      ctx.moveTo(px(c), py(0));  ctx.lineTo(px(1), py(0));
+      ctx.stroke();
+      ctx.strokeRect(px(-c), py(-c), px(c) - px(-c), py(c) - py(-c));
+      // 画面外の判定の境目（画面の端より少し外側）
+      var o = options.offScreen;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(px(-o), py(-o), px(o) - px(-o), py(o) - py(-o));
+      ctx.restore();
+    },
+    // 領域の名前は点の上に、白い縁取りを付けて描く（各領域の隅に置き、点と重なりにくくする）
+    afterDatasetsDraw: function(chart) {
+      var x = chart.scales.x, y = chart.scales.y, ctx = chart.ctx;
+      var px = function(u) { return x.getPixelForValue(u); }, py = function(v) { return y.getPixelForValue(v); };
+      ctx.save();
+      ctx.font = '12px sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#52514e';
+      [['左上', -0.95, -0.9, 'left'], ['右上', 0.95, -0.9, 'right'], ['左下', -0.95, 0.9, 'left'], ['右下', 0.95, 0.9, 'right'],
+       ['画面中央', 0, -0.27, 'center'], ['画面外', 0, -1.4, 'center']].forEach(function(l) {
+        ctx.textAlign = l[3];
+        ctx.strokeText(l[0], px(l[1]), py(l[2]));
+        ctx.fillText(l[0], px(l[1]), py(l[2]));
+      });
+      ctx.restore();
+    }
+  };
+
+  function renderMapLegend(points) {
+    var el = document.getElementById('gazeMapLegend');
+    el.textContent = '';
+    var item = function(color, text) {
+      var span = document.createElement('span');
+      var sw = document.createElement('span');
+      sw.className = 'swatch';
+      sw.style.background = color;
+      span.appendChild(sw);
+      span.appendChild(document.createTextNode(text));
+      el.appendChild(span);
+    };
+    if (mapMode === 'region') {
+      var counts = {};
+      points.forEach(function(p) { var g = regionGroup(p.rg); if (g) counts[g] = (counts[g] || 0) + 1; });
+      var names = { center: '画面中央', top_left: '左上', top_right: '右上', bottom_left: '左下', bottom_right: '右下', off: '画面外（上下左右）' };
+      REGION_GROUPS.forEach(function(g) {
+        item(REGION_COLORS[g], names[g] + ' ' + (points.length ? ((counts[g] || 0) * 100 / points.length).toFixed(0) : 0) + '%');
+      });
+    } else {
+      var span = document.createElement('span');
+      span.appendChild(document.createTextNode('集中度 0'));
+      var ramp = document.createElement('span');
+      ramp.className = 'ramp';
+      span.appendChild(ramp);
+      span.appendChild(document.createTextNode('100'));
+      el.appendChild(span);
+      if (points.some(function(p) { return p.cs == null; })) item('#898781', '集中度の記録なし');
+    }
+  }
+
+  function buildMap(samples) {
+    var clamp = function(v) { return Math.max(-MAP_LIMIT + 0.05, Math.min(MAP_LIMIT - 0.05, v)); };
+    var all = samples.filter(function(s) { return s.cal && s.face && s.gx != null && s.gy != null; });
+    var step = Math.max(1, Math.ceil(all.length / MAP_MAX_POINTS)); // 長時間でも重くならないよう間引く
+    var points = all.filter(function(_, i) { return i % step === 0; }).map(function(s) {
+      return { x: clamp(s.gx), y: clamp(s.gy), t: s.t, vt: s.vt, rg: s.rg, cs: s.cs };
+    });
+    mapChart = new Chart(document.getElementById('gazeMapChart'), {
+      type: 'scatter',
+      plugins: [ mapFramePlugin ],
+      data: { datasets: [{
+        label: '視線', data: points, pointRadius: 3, pointHoverRadius: 6, pointHitRadius: 6, borderWidth: 0,
+        backgroundColor: function(ctx) { return mapPointColor(ctx.raw); }
+      }] },
+      options: {
+        animation: false,
+        aspectRatio: 1.6,
+        scales: {
+          x: { min: -MAP_LIMIT, max: MAP_LIMIT, grid: { display: false }, ticks: { display: false }, border: { display: false } },
+          y: { min: -MAP_LIMIT, max: MAP_LIMIT, reverse: true, grid: { display: false }, ticks: { display: false }, border: { display: false } }
+        },
+        plugins: {
+          legend: { display: false },
+          gazeMapFrame: { centerZone: 0.35, offScreen: 1.15 },
+          tooltip: { callbacks: {
+            title: function(items) { var r = items[0].raw; return r.t.toFixed(1) + '秒（動画 ' + formatVideoTime(r.vt) + '）'; },
+            label: function(item) {
+              var r = item.raw, names = window.__gazeRegionNames || {};
+              return (names[r.rg] || '-') + ' ／ 集中度 ' + (r.cs != null ? Math.round(r.cs) : '-');
+            }
+          } }
+        }
+      }
+    });
+    renderMapLegend(points);
+    return points;
+  }
+
+  document.querySelectorAll('[data-gaze-map-mode]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      mapMode = btn.dataset.gazeMapMode;
+      document.querySelectorAll('[data-gaze-map-mode]').forEach(function(b) { b.classList.toggle('active', b === btn); });
+      if (mapChart) {
+        mapChart.update('none');
+        renderMapLegend(mapChart.data.datasets[0].data);
+      }
+    });
+  });
+
   function render(data) {
     var samples = data.samples.map(function(s) {
-      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1, rg: s[7], ps: s[8] };
+      return { t: s[0], gx: s[1], gy: s[2], vx: s[3], vy: s[4], vt: s[5], face: s[6] === 1, rg: s[7], ps: s[8], cal: s[9] === 1, cs: s[10] };
     });
+    window.__gazeRegionNames = data.regions;
+    // キャリブレーション後の値があれば、位置と速度のグラフはそちらだけで描く（単位が違う値を混ぜない）
+    var anyCalibrated = samples.some(function(s) { return s.cal; });
+    if (anyCalibrated) {
+      samples.forEach(function(s) { if (!s.cal) { s.gx = s.gy = s.vx = s.vy = null; } });
+    }
     document.getElementById('gazeChartBody').style.display = 'block';
+    document.getElementById('gazePositionTitle').textContent = anyCalibrated
+      ? '視線の位置（キャリブレーション後: 画面中央 = 0、画面の端 = ±1、右・下が正）' : '視線の位置（中央 = 0）';
+    document.getElementById('gazeVelocityTitle').textContent = anyCalibrated
+      ? '視線の速度（キャリブレーション後: 1秒あたりの移動量、画面中央から端までを 1 とする）' : '視線の速度（px/秒）';
     renderSummary(samples);
     renderKey(data.events);
+    document.getElementById('gazeMapSection').style.display = anyCalibrated ? 'block' : 'none';
+    if (anyCalibrated) buildMap(samples);
     charts = [
-      buildChart('gazePositionChart', samples, data.events, {
-        labelX: '視線X', labelY: '視線Y', keyX: 'gx', keyY: 'gy', unit: '', suggestedMin: -10, suggestedMax: 10
-      }),
-      buildChart('gazeVelocityChart', samples, data.events, {
-        labelX: '速度X', labelY: '速度Y', keyX: 'vx', keyY: 'vy', unit: ' px/秒', suggestedMin: -20, suggestedMax: 20
-      })
+      buildChart('gazePositionChart', samples, data.events, anyCalibrated
+        ? { labelX: '視線X', labelY: '視線Y', keyX: 'gx', keyY: 'gy', unit: '', suggestedMin: -1.2, suggestedMax: 1.2, digits: 2 }
+        : { labelX: '視線X', labelY: '視線Y', keyX: 'gx', keyY: 'gy', unit: '', suggestedMin: -10, suggestedMax: 10 }),
+      buildChart('gazeVelocityChart', samples, data.events, anyCalibrated
+        ? { labelX: '速度X', labelY: '速度Y', keyX: 'vx', keyY: 'vy', unit: ' /秒', suggestedMin: -2, suggestedMax: 2, digits: 2 }
+        : { labelX: '速度X', labelY: '速度Y', keyX: 'vx', keyY: 'vy', unit: ' px/秒', suggestedMin: -20, suggestedMax: 20 })
     ];
     var hasRegion = samples.some(function(s) { return s.rg; });
     document.getElementById('gazeRegionSection').style.display = hasRegion ? 'block' : 'none';

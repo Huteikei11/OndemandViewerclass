@@ -411,6 +411,13 @@ class VideoManagementController < ApplicationController
                 video_time: e.video_time,
                 description: e.description
               }
+            },
+            # 速い問題確認・問題パネルを見た（ツールチップに詳細を出すため additional_data も渡す）
+            quick_check: session.timestamp_events.where(event_type: "quick_question_check").where.not(video_time: nil).map { |e|
+              { time: e.session_elapsed, video_time: e.video_time, description: e.description, details: (JSON.parse(e.additional_data) rescue {}) }
+            },
+            question_gaze: session.timestamp_events.where(event_type: "question_gaze").where.not(video_time: nil).map { |e|
+              { time: e.session_elapsed, video_time: e.video_time, description: e.description, details: (JSON.parse(e.additional_data) rescue {}) }
             }
           },
           video_operations: {
@@ -1000,6 +1007,12 @@ class VideoManagementController < ApplicationController
 
       Rails.logger.info "[速い問題確認デバッグ] セッション #{session.id}: quick_check=#{quick_check_events.count}"
 
+      # 問題パネルを見たイベント（キャリブレーション後の視線で判定）
+      question_gaze_events = session.timestamp_events
+                                    .where(event_type: "question_gaze")
+                                    .where.not(video_time: nil)
+                                    .order(:session_elapsed)
+
       # additional_dataをパースするヘルパー
       parse_response_time = lambda do |event|
         data = event.additional_data
@@ -1029,6 +1042,9 @@ class VideoManagementController < ApplicationController
         quick: quick_events.map { |e| { x: e.session_elapsed.round(1), y: e.video_time, description: e.description, response_time: parse_response_time.call(e) } },
         normal: normal_events.map { |e| { x: e.session_elapsed.round(1), y: e.video_time, description: e.description, response_time: parse_response_time.call(e) } },
         slow: slow_events.map { |e| { x: e.session_elapsed.round(1), y: e.video_time, description: e.description, response_time: parse_response_time.call(e) } },
+        question_gaze: question_gaze_events.map { |e|
+          { x: e.session_elapsed.round(1), y: e.video_time, description: e.description, details: parse_additional_data.call(e) }
+        },
         quick_check: quick_check_events.map { |e|
           details = parse_additional_data.call(e)
           {
@@ -1949,7 +1965,11 @@ class VideoManagementController < ApplicationController
         posture_shift:       s["ps"]&.to_f,
         distance_ratio:      s["dr"]&.to_f,
         head_shift_cm:       s["hs"]&.to_f,
-        head_roll_deg:       s["hr"]&.to_f
+        head_roll_deg:       s["hr"]&.to_f,
+        screen_x:            s["sx"]&.to_f,
+        screen_y:            s["sy"]&.to_f,
+        screen_vx:           s["svx"]&.to_f,
+        screen_vy:           s["svy"]&.to_f
       }
     end
     GazeSample.insert_all(rows) if rows.any?
@@ -1964,6 +1984,7 @@ class VideoManagementController < ApplicationController
     "question_display" => "問題表示",
     "question_reveal"  => "「問題を表示」押下",
     "answer_submit"    => "回答送信",
+    "question_gaze"    => "問題パネルを見た",
     "gaze_recalibration" => "再キャリブレーション"
   }.freeze
 
@@ -1972,12 +1993,17 @@ class VideoManagementController < ApplicationController
   def session_gaze
     learning_session = @video.learning_sessions.find(params[:session_id])
     rows = learning_session.gaze_samples.order(:recorded_at_ms)
-             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected, :gaze_region, :posture_shift)
+             .pluck(:recorded_at_ms, :session_elapsed, :gaze_x, :gaze_y, :velocity_x, :velocity_y, :video_time, :face_detected, :gaze_region, :posture_shift,
+                    :screen_x, :screen_y, :screen_vx, :screen_vy, :concentration_score)
     return render json: { samples: [], events: [], regions: GAZE_REGIONS } if rows.empty?
 
     start_ms = rows.first[0]
-    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face, rg, ps|
-      [ ((t - start_ms) / 1000.0).round(3), gx, gy, vx, vy, vt, face ? 1 : 0, rg, ps&.round(2) ]
+    # キャリブレーション後の値があるサンプルは、位置・速度のグラフにそちらを使う（calibrated = 1）
+    samples = rows.map do |t, _se, gx, gy, vx, vy, vt, face, rg, ps, sx, sy, svx, svy, cs|
+      calibrated = !sx.nil?
+      [ ((t - start_ms) / 1000.0).round(3),
+        calibrated ? sx : gx, calibrated ? sy : gy, calibrated ? svx : vx, calibrated ? svy : vy,
+        vt, face ? 1 : 0, rg, ps&.round(2), calibrated ? 1 : 0, cs&.round(1) ]
     end
 
     events = learning_session.timestamp_events.where(event_type: GAZE_CHART_EVENTS.keys).order(:timestamp).to_a
@@ -2016,16 +2042,18 @@ class VideoManagementController < ApplicationController
     csv_data = CSV.generate(headers: true) do |csv|
       csv << %w[session_id user_email recorded_at_ms recorded_at session_elapsed video_time
                 gaze_x gaze_y velocity_x velocity_y concentration_score face_detected video_state
-                gaze_region gaze_region_label posture_shift distance_ratio head_shift_cm head_roll_deg]
+                gaze_region gaze_region_label posture_shift distance_ratio head_shift_cm head_roll_deg
+                screen_x screen_y screen_vx screen_vy]
       sessions.each do |ls|
         email = ls.user&.email
         ls.gaze_samples.order(:recorded_at_ms)
           .pluck(:recorded_at_ms, :session_elapsed, :video_time, :gaze_x, :gaze_y,
                  :velocity_x, :velocity_y, :concentration_score, :face_detected, :video_state, :gaze_region,
-                 :posture_shift, :distance_ratio, :head_shift_cm, :head_roll_deg)
-          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs, rg, ps, dr, hs, hr|
+                 :posture_shift, :distance_ratio, :head_shift_cm, :head_roll_deg,
+                 :screen_x, :screen_y, :screen_vx, :screen_vy)
+          .each do |t, se, vt, gx, gy, vx, vy, cs, fd, vs, rg, ps, dr, hs, hr, sx, sy, svx, svy|
             csv << [ ls.id, email, t, Time.at(t / 1000.0).in_time_zone.iso8601(3),
-                     se, vt, gx, gy, vx, vy, cs, fd, vs, rg, GAZE_REGIONS[rg], ps, dr, hs, hr ]
+                     se, vt, gx, gy, vx, vy, cs, fd, vs, rg, GAZE_REGIONS[rg], ps, dr, hs, hr, sx, sy, svx, svy ]
           end
       end
     end

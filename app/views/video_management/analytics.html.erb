@@ -3276,6 +3276,7 @@ function initializeAnalyticsCharts() {
     const responseNormalColor = '#ff007F'; // ピンク色（普通の回答用）
     const responseSlowColor = '#98004c'; // 薄暗いピンク色（遅延用）
     const quickCheckColor = '#17a2b8'; // 水色（速い問題確認用）
+    const questionGazeColor = '#0d6efd'; // 青（問題パネルを見た：キャリブレーション後の視線で判定）
 
     // 集中度スコアで色を決定する関数
     const getColorByScore = (score) => {
@@ -3473,8 +3474,18 @@ function initializeAnalyticsCharts() {
         }
       }
       
-      // 反応速度マーカーを追加（外部データから検索：後方互換性）
-      const resp = responseTimeMarkers.find(r => r.session_id === session.session_id);
+      // 反応速度マーカーを追加。ページに埋め込んだデータ（メモリ対策で現在は空）になければ、
+      // 後から読み込んだ session.response_markers から「速い問題確認」と「問題パネルを見た」を組み立てる
+      // （素早い回答・普通・遅延は、すぐ上の処理で session.response_markers から追加済み）
+      const toPoints = list => (list || []).map(m => ({ x: Math.round(m.time * 10) / 10, y: m.video_time, description: m.description, details: m.details }));
+      const lazyMarkers = session.response_markers || {};
+      const resp = responseTimeMarkers.find(r => r.session_id === session.session_id) ||
+        ((lazyMarkers.quick_check || []).length || (lazyMarkers.question_gaze || []).length ? {
+          session_id: session.session_id,
+          label: session.label,
+          quick_check: toPoints(lazyMarkers.quick_check),
+          question_gaze: toPoints(lazyMarkers.question_gaze)
+        } : null);
       console.log(`[反応速度デバッグ] セッション ${session.session_id} のマーカー検索結果:`, resp);
       if (resp) {
         const allResponses = [];
@@ -3511,6 +3522,13 @@ function initializeAnalyticsCharts() {
           });
         }
         
+        // 問題パネルを見たマーカー（十字＋、青）
+        if (resp.question_gaze && resp.question_gaze.length > 0) {
+          resp.question_gaze.forEach(point => {
+            allResponses.push({ ...point, style: 'crossRot', type: '問題パネルを見た', color: questionGazeColor });
+          });
+        }
+
         console.log(`[反応速度デバッグ] セッション ${session.session_id}: 合計 ${allResponses.length}件の反応速度マーカー`)
         
         if (allResponses.length > 0) {
@@ -3535,6 +3553,11 @@ function initializeAnalyticsCharts() {
               const point = context.raw;
               if (!point) return responseNormalColor;
               return point.color || responseNormalColor;
+            },
+            // 「×」は線だけで描かれるので太くする
+            pointBorderWidth: function(context) {
+              const point = context.raw;
+              return point && point.style === 'crossRot' ? 3 : 1;
             },
             showLine: false,
             order: 1,
@@ -3639,6 +3662,14 @@ function initializeAnalyticsCharts() {
                     ];
                   }
                   
+                  if (point.type === '問題パネルを見た' && point.details) {
+                    const t = point.details.timeFromDisplayS;
+                    return [
+                      `${responseType} | 動画: ${videoMinutes}:${videoSeconds.toString().padStart(2, '0')}`,
+                      `問題表示から: ${t != null ? Number(t).toFixed(1) : 'N/A'} 秒`
+                    ];
+                  }
+
                   // その他の反応速度マーカー
                   const responseTime = point.response_time ? ` (${point.response_time.toFixed(1)}秒)` : '';
                   return `${responseType}${responseTime} | 動画: ${videoMinutes}:${videoSeconds.toString().padStart(2, '0')}${point.description ? ' - ' + point.description : ''}`;

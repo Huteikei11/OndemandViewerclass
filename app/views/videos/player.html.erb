@@ -1510,7 +1510,8 @@ if (RECORD_GAZE) {
         fd: !!(t.lastFaceDetectedTime && now - t.lastFaceDetectedTime < 300),
         vs: t.videoState || null,
         rg: window.gazeRegion ? window.gazeRegion.current() : null,
-        ...postureFields()
+        ...postureFields(),
+        ...screenFields()
       });
       if (buffer.length > BUFFER_MAX) buffer = buffer.slice(-BUFFER_MAX);
     }
@@ -1520,6 +1521,13 @@ if (RECORD_GAZE) {
       const p = window.gazeRegion && window.gazeRegion.posture ? window.gazeRegion.posture() : null;
       if (!p) return {};
       return { ps: round(p.shift, 3), dr: round(p.distanceRatio, 3), hs: round(p.headShiftCm, 2), hr: round(p.rollDeg, 2) };
+    }
+
+    // キャリブレーション後の画面上の位置と速度（未キャリブレーション・顔未検出のときは空）
+    function screenFields() {
+      const p = window.gazeRegion && window.gazeRegion.position ? window.gazeRegion.position() : null;
+      if (!p) return {};
+      return { sx: round(p.u, 3), sy: round(p.v, 3), svx: round(p.vu, 3), svy: round(p.vv, 3) };
     }
 
     function flush() {
@@ -1622,7 +1630,10 @@ if (GAZE_CALIBRATION) {
     const MAX_REMEASURE = 2;
     // 視聴中の姿勢のずれ。各項目をこの値で割った最大値を posture_shift とし、1以上を「大きい」とする
     const POSTURE_LIMITS = { distance: 0.10, shiftCm: 5, rollDeg: 10 };
-    const POSTURE_WINDOW_MS = 3000;    // 出題時の判定に使う直近の時間（一瞬の動きでは再キャリブレーションしない）
+    const POSTURE_WINDOW_MS = 3000;
+    // 問題パネルを見たかの判定: パネルの外側をこれだけ広げた範囲に、続けてこの時間とどまったら「見た」とする
+    const PANEL_MARGIN = 0.1;
+    const PANEL_DWELL_MS = 300;    // 出題時の判定に使う直近の時間（一瞬の動きでは再キャリブレーションしない）
     // 顔を動かすステップ: 中央の点を見たまま顔だけを動かしてもらい、「顔の向きの分を目が打ち消す」関係を学習する。
     // 9点では目と顔が同じ割合で動きがちで、両者の寄与を分けられない（顔と目が逆向きのとき判定を外す）
     // 顔の向きのステップ: 中央の点を見たまま、決まった向きに顔を向けて止めてもらう。
@@ -1692,7 +1703,7 @@ if (GAZE_CALIBRATION) {
     let recent = [];
     let currentRegion = null;
     let currentPosture = null;
-    let currentPos = null;             // 推定した画面上の位置 { u, v }
+    let currentPos = null;             // 推定した画面上の位置と速度 { u, v, vu, vv, t }
     let postureHistory = [];           // { t, shift } 直近 POSTURE_WINDOW_MS 分
     let running = false;
     let cameraTimer = null;
@@ -1897,7 +1908,14 @@ if (GAZE_CALIBRATION) {
         }
         if (recent.length) {
           const f = medianOf(recent, ALL_KEYS);
-          currentPos = predict(model, f);
+          const pos = predict(model, f);
+          const now = Date.now();
+          // 速度（画面の中央から端までを 1 とした単位 / 秒）。直前の位置から求める
+          const dt = currentPos ? (now - currentPos.t) / 1000 : 0;
+          pos.vu = dt > 0 && dt < 1 ? (pos.u - currentPos.u) / dt : 0;
+          pos.vv = dt > 0 && dt < 1 ? (pos.v - currentPos.v) / dt : 0;
+          pos.t = now;
+          currentPos = pos;
           currentRegion = regionOf(currentPos);
           currentPosture = postureOf(model, f);
           if (currentPosture) {
@@ -2282,6 +2300,33 @@ if (GAZE_CALIBRATION) {
       }
     }
 
+    // ---- 画面上の要素を見たかの判定（問題パネル用） ----
+    // el の範囲（PANEL_MARGIN だけ広げる）に推定位置が PANEL_DWELL_MS 続けて入ったら onSeen を1回呼ぶ。戻り値で監視を止める
+    function watchElement(el, onSeen) {
+      const started = Date.now();
+      let enteredAt = null;
+      const timer = setInterval(function() {
+        if (!model || !currentPos || !document.body.contains(el)) { enteredAt = null; return; }
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const w = window.innerWidth, h = window.innerHeight;
+        const box = {
+          left:   (r.left - w / 2) / (w / 2) - PANEL_MARGIN,
+          right:  (r.right - w / 2) / (w / 2) + PANEL_MARGIN,
+          top:    (r.top - h / 2) / (h / 2) - PANEL_MARGIN,
+          bottom: (r.bottom - h / 2) / (h / 2) + PANEL_MARGIN
+        };
+        const inside = currentPos.u >= box.left && currentPos.u <= box.right && currentPos.v >= box.top && currentPos.v <= box.bottom;
+        if (!inside) { enteredAt = null; return; }
+        enteredAt = enteredAt || Date.now();
+        if (Date.now() - enteredAt >= PANEL_DWELL_MS) {
+          clearInterval(timer);
+          onSeen({ timeMs: enteredAt - started, box: box, position: { u: currentPos.u, v: currentPos.v } });
+        }
+      }, REGION_SAMPLE_MS);
+      return function() { clearInterval(timer); };
+    }
+
     // ---- 出題時の簡易キャリブレーション ----
     let afterQuickCalibration = null;
 
@@ -2428,6 +2473,7 @@ if (GAZE_CALIBRATION) {
       current: function() { return currentRegion; },
       posture: function() { return currentPosture; },
       position: function() { return currentPos; },
+      watchElement: watchElement,
       label: function(code) { return LABELS[code] || null; },
       isCalibrated: function() { return !!model; },
       isBusy: function() { return overlay.style.display === 'block'; },
@@ -3518,12 +3564,15 @@ function initializeVideoPlayer() {
       }
       
       // 現在の状態を記録（頭の角度も含める）
+      // キャリブレーション済みなら、推定した画面上の位置も持たせる（集中度の計算に使う）
+      const screenPos = window.gazeRegion && window.gazeRegion.position ? window.gazeRegion.position() : null;
       this.recentGazeData.push({
         timestamp: now,
         gazeX: this.gazeX,
         gazeY: this.gazeY,
         headPoseY: this.headPoseY || 0,
-        faceDetected: faceDetectedRecently // 直近300msの検出状態を使用
+        faceDetected: faceDetectedRecently, // 直近300msの検出状態を使用
+        screen: screenPos ? { u: screenPos.u, v: screenPos.v } : null
       });
       
       // 5秒より古いデータを削除
@@ -3594,6 +3643,13 @@ function initializeVideoPlayer() {
         };
       }
       
+      // キャリブレーション済みで、顔が見えているサンプルの半分以上に画面上の位置があれば、そちらで計算する
+      const screenData = validData.filter(d => d.screen);
+      if (window.gazeRegion && window.gazeRegion.isCalibrated && window.gazeRegion.isCalibrated() &&
+          screenData.length >= validData.length * 0.5) {
+        return this.determineConcentrationLevelCalibrated(screenData, faceDetectionRate);
+      }
+
       const avgGazeX = validData.reduce((sum, d) => sum + d.gazeX, 0) / validData.length;
       const avgGazeY = validData.reduce((sum, d) => sum + d.gazeY, 0) / validData.length;
       
@@ -3655,6 +3711,7 @@ function initializeVideoPlayer() {
         score: Math.round(score),
         detail: `視線: ${direction} (距離: ${gazeDistance.toFixed(1)}) | 頭: ${headAngle} | 顔検出: ${(faceDetectionRate * 100).toFixed(0)}%`,
         calculation: {
+          method: 'raw',
           gazeDistance: gazeDistance,
           baseScore: baseScore,
           headAngle: avgHeadPoseY,
@@ -3666,6 +3723,39 @@ function initializeVideoPlayer() {
       };
     }
     
+    // キャリブレーション後の集中度。推定した画面上の位置（中央0・端±1）で、画面の中を見ていたかを点数にする。
+    // 1サンプルごとに、画面の中なら100点、画面の端から外へ出るほど下げて、端から 0.5 外で0点。5秒窓の平均を取る。
+    // 顔の上下の向きの減点（未キャリブレーション時の計算）はしない（顔の向きは位置の推定に含まれている）
+    determineConcentrationLevelCalibrated(data, faceDetectionRate) {
+      const OUTSIDE_FALLOFF = 0.5;
+      const outside = data.map(d => Math.max(Math.abs(d.screen.u), Math.abs(d.screen.v)) - 1);
+      const perSample = outside.map(o => 100 * Math.min(1, Math.max(0, 1 - o / OUTSIDE_FALLOFF)));
+      const onScreenRate = outside.filter(o => o <= 0).length / outside.length;
+      const baseScore = perSample.reduce((a, b) => a + b, 0) / perSample.length;
+      let score = baseScore;
+      if (faceDetectionRate < 0.5) score = score * (faceDetectionRate * 2);
+
+      let level, label;
+      if (score >= 70) { level = 3; label = '正面視'; }
+      else if (score >= 30) { level = 2; label = '視線ズレ'; }
+      else { level = 1; label = '画面外'; }
+
+      return {
+        level: level,
+        label: label,
+        score: Math.round(score),
+        detail: `視線（キャリブレーション後）: 画面内 ${(onScreenRate * 100).toFixed(0)}% | 顔検出: ${(faceDetectionRate * 100).toFixed(0)}%`,
+        calculation: {
+          method: 'calibrated',
+          onScreenRate: onScreenRate,
+          baseScore: baseScore,
+          faceRate: faceDetectionRate,
+          faceRatePenalty: baseScore - score,
+          finalScore: score
+        }
+      };
+    }
+
     // 視線方向をテキストで取得
     getGazeDirectionText(gazeX, gazeY) {
       let vertical = '中央';
@@ -4734,7 +4824,14 @@ function initializeVideoPlayer() {
             } else {
               detailText += `📊 [クリックで計算式を非表示]\n`;
               // スコア計算詳細を表示
-              if (state.calculation) {
+              if (state.calculation && state.calculation.method === 'calibrated') {
+                const calc = state.calculation;
+                detailText += `\n【スコア計算式（キャリブレーション後）】\n`;
+                detailText += `各サンプル = 画面内 100点、画面の端から外へ 0.5 で 0点\n`;
+                detailText += `基本スコア = 5秒間の平均 = ${calc.baseScore.toFixed(1)}点（画面内 ${(calc.onScreenRate * 100).toFixed(0)}%）\n`;
+                detailText += `顔検出ペナルティ = ${(calc.faceRate * 100).toFixed(0)}% → ${calc.faceRatePenalty.toFixed(1)}点\n`;
+                detailText += `最終スコア = ${calc.finalScore.toFixed(1)}点\n\n`;
+              } else if (state.calculation) {
                 const calc = state.calculation;
                 detailText += `\n【スコア計算式】\n`;
                 detailText += `基本スコア = 100 - (視線距離 × 2)\n`;
@@ -6323,6 +6420,8 @@ function initializeVideoPlayer() {
   let pendingQuestion = null;     // 問題時刻に到達し「問題を表示」ボタン待ちの問題
   let questionReadyTime = null;   // 問題時刻に到達した（ボタンを出した）時刻
   let questionReactionTime = null; // 問題時刻→ボタン押下までの時間（ミリ秒）
+  let questionPanelLooked = null;  // 問題パネルを見たか（キャリブレーション済みのときだけ true/false）
+  let stopQuestionGazeWatch = null;
   let isCheckingQuestions = false; // checkVideoTime()の再入防止フラグ
   let upcomingQuestionNotified = {}; // 「間もなく問題」を通知済みかを管理
   let savedPlaybackPosition = 0; // エラー時の再生位置保存用
@@ -6764,6 +6863,36 @@ function initializeVideoPlayer() {
       questionRevealBtn.dataset.listenerAdded = 'true';
     }
 
+    // 問題が表示されてから、キャリブレーション後の視線が問題パネルに入ったら「問題パネルを見た」を記録する
+    function startQuestionGazeWatch(question) {
+      if (stopQuestionGazeWatch) stopQuestionGazeWatch();
+      stopQuestionGazeWatch = null;
+      const region = window.gazeRegion;
+      if (!region || !region.isCalibrated || !region.isCalibrated() || !region.watchElement) {
+        questionPanelLooked = null;
+        return;
+      }
+      questionPanelLooked = false;
+      stopQuestionGazeWatch = region.watchElement(questionDisplay, function(info) {
+        questionPanelLooked = true;
+        stopQuestionGazeWatch = null;
+        if (window.concentrationTracker) {
+          window.concentrationTracker.addTimestamp('question_gaze', '問題パネルを見た（' + (info.timeMs / 1000).toFixed(1) + '秒後）', {
+            questionId: question.id,
+            timeFromDisplayMs: info.timeMs,
+            timeFromDisplayS: info.timeMs / 1000,
+            panel: info.box,
+            position: info.position
+          });
+        }
+      });
+    }
+
+    function stopQuestionGazeWatchIfAny() {
+      if (stopQuestionGazeWatch) stopQuestionGazeWatch();
+      stopQuestionGazeWatch = null;
+    }
+
     function showQuestion(question) {
       console.log('showQuestion関数開始:', question);
       
@@ -6822,6 +6951,7 @@ function initializeVideoPlayer() {
         // Hide waiting message, show question
         waitingMessage.style.display = 'none';
         questionDisplay.style.display = 'block';
+        startQuestionGazeWatch(question);
         
         console.log('UI表示切り替え完了');
         
@@ -7011,10 +7141,13 @@ function initializeVideoPlayer() {
           responseTimeMs: responseTime,
           responseTimeS: responseTime / 1000,
           reactionTimeMs: questionReactionTime,
-          reactionTimeS: questionReactionTime != null ? questionReactionTime / 1000 : null
+          reactionTimeS: questionReactionTime != null ? questionReactionTime / 1000 : null,
+          // キャリブレーション済みのとき、回答するまでに問題パネルを見たか（未キャリブレーションは null）
+          questionPanelLooked: questionPanelLooked
         });
       }
-      
+      stopQuestionGazeWatchIfAny();
+
       const formData = new FormData();
       
       if (userAnswer) {
