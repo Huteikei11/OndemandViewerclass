@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="940" viewBox="0 0 1600 940">
+  <style>
+    text { font-family: 'Yu Gothic UI','Yu Gothic','Meiryo','Hiragino Sans','Noto Sans JP',sans-serif; fill: #0b0b0b; }
+    .sub { fill: #52514e; }
+    .muted { fill: #898781; }
+    .white { fill: #ffffff; }
+    .b { font-weight: 700; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d6336c"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="940" fill="#ffffff"/>
+  <rect x="40" y="40" width="460" height="330" rx="12" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
+  <path d="M40,52 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="74" cy="72" r="18" fill="#ffffff"/>
+  <text x="74.0" y="80.0" font-size="22" text-anchor="middle" class="b">1</text>
+  <text x="104" y="82" font-size="26" font-weight="700" fill="#ffffff">入力</text>
+  <text x="64.0" y="148.0" font-size="22" text-anchor="start">Webカメラの映像</text>
+  <text x="64.0" y="188.0" font-size="22" text-anchor="start" class="sub">（専用の機材は不要）</text>
+  <text x="64.0" y="228.0" font-size="22" text-anchor="start">MediaPipe FaceMesh で</text>
+  <text x="64.0" y="268.0" font-size="22" text-anchor="start">顔の 478 点（虹彩を含む）を</text>
+  <text x="64.0" y="308.0" font-size="22" text-anchor="start">約 30 fps で検出</text>
+  <rect x="570" y="40" width="460" height="330" rx="12" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
+  <path d="M570,52 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="604" cy="72" r="18" fill="#ffffff"/>
+  <text x="604.0" y="80.0" font-size="22" text-anchor="middle" class="b">2</text>
+  <text x="634" y="82" font-size="26" font-weight="700" fill="#ffffff">特徴量の計算</text>
+  <text x="594.0" y="148.0" font-size="22" text-anchor="start" class="b">・目の位置</text>
+  <text x="594.0" y="188.0" font-size="22" text-anchor="start" class="sub">　目頭・目尻を基準にした虹彩の位置</text>
+  <text x="594.0" y="228.0" font-size="22" text-anchor="start" class="b">・まぶたの開き（上下の手がかり）</text>
+  <text x="594.0" y="268.0" font-size="22" text-anchor="start" class="b">・顔の向き（3D の左右・上下）</text>
+  <text x="594.0" y="308.0" font-size="22" text-anchor="start" class="b">・頭の位置と距離</text>
+  <text x="594.0" y="348.0" font-size="22" text-anchor="start" class="sub">　両目の間隔（約6.3cm）で換算</text>
+  <rect x="1100" y="40" width="460" height="330" rx="12" fill="#ffffff" stroke="#1c5cab" stroke-width="3"/>
+  <path d="M1100,52 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="1134" cy="72" r="18" fill="#ffffff"/>
+  <text x="1134.0" y="80.0" font-size="22" text-anchor="middle" class="b">3</text>
+  <text x="1164" y="82" font-size="26" font-weight="700" fill="#ffffff">個人別キャリブレーション</text>
+  <text x="1124.0" y="148.0" font-size="22" text-anchor="start">約 45 秒・学習者ごとに実施</text>
+  <text x="1124.0" y="188.0" font-size="22" text-anchor="start">・9 点を順に注視</text>
+  <text x="1124.0" y="228.0" font-size="22" text-anchor="start">・中央を見たまま顔を 4 方向へ</text>
+  <text x="1124.0" y="268.0" font-size="22" text-anchor="start">・確認用の 5 点で精度を評価</text>
+  <text x="1124.0" y="308.0" font-size="22" text-anchor="start" class="b">リッジ回帰（左右・上下で別の式）</text>
+  <rect x="1100" y="560" width="460" height="330" rx="12" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
+  <path d="M1100,572 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="1134" cy="592" r="18" fill="#ffffff"/>
+  <text x="1134.0" y="600.0" font-size="22" text-anchor="middle" class="b">4</text>
+  <text x="1164" y="602" font-size="26" font-weight="700" fill="#ffffff">画面上の位置の推定</text>
+  <text x="1124.0" y="668.0" font-size="22" text-anchor="start" class="b">(u, v)：画面中央 0・画面の端 ±1</text>
+  <text x="1124.0" y="708.0" font-size="22" text-anchor="start">・画面との距離の変化を補正</text>
+  <text x="1124.0" y="748.0" font-size="22" text-anchor="start">・頭の平行移動を補正（cm）</text>
+  <text x="1124.0" y="788.0" font-size="22" text-anchor="start">・直近 0.5 秒の中央値で平滑化</text>
+  <text x="1124.0" y="828.0" font-size="22" text-anchor="start" class="sub">100 ms ごとに更新</text>
+  <rect x="570" y="560" width="460" height="330" rx="12" fill="#ffffff" stroke="#1c5cab" stroke-width="3"/>
+  <path d="M570,572 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="604" cy="592" r="18" fill="#ffffff"/>
+  <text x="604.0" y="600.0" font-size="22" text-anchor="middle" class="b">5</text>
+  <text x="634" y="602" font-size="26" font-weight="700" fill="#ffffff">見ている領域の判定</text>
+  <text x="594.0" y="668.0" font-size="22" text-anchor="start">画面中央 ／ 左上 ／ 右上</text>
+  <text x="594.0" y="708.0" font-size="22" text-anchor="start">左下 ／ 右下</text>
+  <text x="594.0" y="748.0" font-size="22" text-anchor="start">画面外（上・下・左・右）</text>
+  <text x="594.0" y="788.0" font-size="22" text-anchor="start">顔未検出</text>
+  <text x="594.0" y="828.0" font-size="22" text-anchor="start" class="sub">確認画面で推定位置を点で表示</text>
+  <rect x="40" y="560" width="460" height="330" rx="12" fill="#ffffff" stroke="#c9c8c2" stroke-width="2"/>
+  <path d="M40,572 a12,12 0 0 1 12,-12 h436 a12,12 0 0 1 12,12 v52 h-460 z" fill="#1c5cab"/>
+  <circle cx="74" cy="592" r="18" fill="#ffffff"/>
+  <text x="74.0" y="600.0" font-size="22" text-anchor="middle" class="b">6</text>
+  <text x="104" y="602" font-size="26" font-weight="700" fill="#ffffff">記録と分析</text>
+  <text x="64.0" y="668.0" font-size="22" text-anchor="start" class="b">200 ms ごとに保存</text>
+  <text x="64.0" y="708.0" font-size="22" text-anchor="start" class="sub">　位置・速度・領域・姿勢のずれ</text>
+  <text x="64.0" y="748.0" font-size="22" text-anchor="start">・集中度（画面の中を見ていた度合い）</text>
+  <text x="64.0" y="788.0" font-size="22" text-anchor="start">・視線マップ（領域・集中度で色分け）</text>
+  <text x="64.0" y="828.0" font-size="22" text-anchor="start">・「問題パネルを見た」の検出</text>
+  <line x1="508" y1="205.0" x2="562" y2="205.0" stroke="#52514e" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="1038" y1="205.0" x2="1092" y2="205.0" stroke="#52514e" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="1330.0" y1="378" x2="1330.0" y2="552" stroke="#52514e" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="1092" y1="725.0" x2="1038" y2="725.0" stroke="#52514e" stroke-width="3" marker-end="url(#arrow)"/>
+  <line x1="562" y1="725.0" x2="508" y2="725.0" stroke="#52514e" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="1312.0" y="473.0" font-size="20" text-anchor="end" class="sub">学習した式で視聴中に推定</text>
+
+</svg>

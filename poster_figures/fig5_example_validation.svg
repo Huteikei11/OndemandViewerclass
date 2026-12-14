@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <style>
+    text { font-family: 'Yu Gothic UI','Yu Gothic','Meiryo','Hiragino Sans','Noto Sans JP',sans-serif; fill: #0b0b0b; }
+    .sub { fill: #52514e; }
+    .muted { fill: #898781; }
+    .white { fill: #ffffff; }
+    .b { font-weight: 700; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d6336c"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <rect x="160" y="215" width="720" height="450" fill="#ffffff" stroke="#0b0b0b" stroke-width="3"/>
+  <rect x="394.0" y="361.2" width="252.0" height="157.5" fill="#2a78d6" fill-opacity="0.1" stroke="#c9c8c2" stroke-width="1.5"/>
+  <line x1="520.0" y1="215.0" x2="520.0" y2="361.2" stroke="#c9c8c2" stroke-width="1.5"/>
+  <line x1="520.0" y1="518.8" x2="520.0" y2="665.0" stroke="#c9c8c2" stroke-width="1.5"/>
+  <line x1="160.0" y1="440.0" x2="394.0" y2="440.0" stroke="#c9c8c2" stroke-width="1.5"/>
+  <line x1="646.0" y1="440.0" x2="880.0" y2="440.0" stroke="#c9c8c2" stroke-width="1.5"/>
+  <text x="196.0" y="245.5" font-size="20" text-anchor="start" class="muted">左上</text>
+  <text x="844.0" y="245.5" font-size="20" text-anchor="end" class="muted">右上</text>
+  <text x="196.0" y="650.5" font-size="20" text-anchor="start" class="muted">左下</text>
+  <text x="844.0" y="650.5" font-size="20" text-anchor="end" class="muted">右下</text>
+  <text x="520.0" y="387.2" font-size="20" text-anchor="middle" class="muted">画面中央</text>
+  <line x1="354.9" y1="342.4" x2="284.7" y2="433.0" stroke="#52514e" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="354.9" cy="342.4" r="14" fill="#ffffff" stroke="#eb6834" stroke-width="5"/>
+  <circle cx="284.7" cy="433.0" r="10" fill="#eb6834" stroke="#ffffff" stroke-width="2.5"/>
+  <line x1="685.1" y1="537.6" x2="647.6" y2="478.1" stroke="#52514e" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="685.1" cy="537.6" r="14" fill="#ffffff" stroke="#e87ba4" stroke-width="5"/>
+  <circle cx="647.6" cy="478.1" r="10" fill="#e87ba4" stroke="#ffffff" stroke-width="2.5"/>
+  <line x1="685.1" y1="342.4" x2="714.2" y2="397.0" stroke="#52514e" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="685.1" cy="342.4" r="14" fill="#ffffff" stroke="#1baf7a" stroke-width="5"/>
+  <circle cx="714.2" cy="397.0" r="10" fill="#1baf7a" stroke="#ffffff" stroke-width="2.5"/>
+  <line x1="354.9" y1="537.6" x2="279.4" y2="514.0" stroke="#52514e" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="354.9" cy="537.6" r="14" fill="#ffffff" stroke="#eda100" stroke-width="5"/>
+  <circle cx="279.4" cy="514.0" r="10" fill="#eda100" stroke="#ffffff" stroke-width="2.5"/>
+  <line x1="520.0" y1="440.0" x2="491.1" y2="410.5" stroke="#52514e" stroke-width="2" stroke-dasharray="5 4"/>
+  <circle cx="520.0" cy="440.0" r="14" fill="#ffffff" stroke="#2a78d6" stroke-width="5"/>
+  <circle cx="491.1" cy="410.5" r="10" fill="#2a78d6" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="702.7" cy="364.2" r="6" fill="#52514e"/>
+  <circle cx="715.5" cy="358.9" r="6" fill="#52514e"/>
+  <line x1="715.5" y1="358.9" x2="714.2" y2="397.0" stroke="#0b0b0b" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="676.7" y="370.2" font-size="20" text-anchor="start" class="b">①</text>
+  <text x="729.5" y="364.9" font-size="20" text-anchor="start" class="b">②</text>
+  <text x="730.2" y="403.0" font-size="20" text-anchor="start" class="b">③</text>
+  <circle cx="174" cy="714" r="11" fill="#ffffff" stroke="#52514e" stroke-width="4"/>
+  <text x="194.0" y="721.0" font-size="20" text-anchor="start">確認用の点（正解の位置）</text>
+  <circle cx="474" cy="714" r="9" fill="#52514e"/>
+  <text x="492.0" y="721.0" font-size="20" text-anchor="start">予測した位置（色は正解の領域）</text>
+  <text x="960.0" y="90.0" font-size="26" text-anchor="start" class="b">「右上」の確認点の予測の過程</text>
+  <text x="960.0" y="144.0" font-size="22" text-anchor="start">① 式で計算</text>
+  <text x="1000.0" y="178.0" font-size="22" text-anchor="start" class="b">→ (u, v) ＝ (+0.51, −0.34)</text>
+  <text x="960.0" y="226.0" font-size="22" text-anchor="start">② 距離の補正（×1.07）</text>
+  <text x="1000.0" y="260.0" font-size="22" text-anchor="start" class="b">→ (u, v) ＝ (+0.54, −0.36)</text>
+  <text x="960.0" y="308.0" font-size="22" text-anchor="start">③ 頭の平行移動の補正（−0.00, +0.17）</text>
+  <text x="1000.0" y="342.0" font-size="22" text-anchor="start" class="b">→ (u, v) ＝ (+0.54, −0.19)</text>
+  <text x="960.0" y="394.0" font-size="22" text-anchor="start">正解 (+0.46, −0.43)・ずれ 0.26 →「右上」✓</text>
+  <line x1="960" y1="436" x2="1570" y2="436" stroke="#c9c8c2" stroke-width="2"/>
+  <text x="960.0" y="472.0" font-size="22" text-anchor="start" class="b">確認 5/5 点が正解、平均のずれ 0.28</text>
+  <text x="960.0" y="510.0" font-size="22" text-anchor="start" class="sub">（ずれは画面中央〜端を 1 とした距離）</text>
+  <text x="960.0" y="548.0" font-size="22" text-anchor="start">上下（v）のずれが左右（u）より大きい傾向</text>
+  <text x="960.0" y="586.0" font-size="22" text-anchor="start" class="sub">→ 目の上下の動きは小さく、上下の推定は</text>
+  <text x="960.0" y="624.0" font-size="22" text-anchor="start" class="sub">　 左右より難しい</text>
+  <text x="40.0" y="860.0" font-size="18" text-anchor="start" class="sub">実機のキャリブレーション 1 回分（2026-11-18 14:23、画面 1163×727 px）</text>
+
+</svg>

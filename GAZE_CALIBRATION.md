@@ -113,6 +113,8 @@ gaze_samples.gaze_region と姿勢のずれ（posture_shift ほか）を200msご
 
 ## 4. 回帰モデル
 
+詳しい数式と実機のデータでの計算例は [GAZE_RIDGE_REGRESSION.md](GAZE_RIDGE_REGRESSION.md) を参照。
+
 左右と上下で別々の線形モデル。9点しかないので、使う特徴量を軸ごとに絞って式を小さくしている。
 
 | 軸 | 特徴量 | 理由 |

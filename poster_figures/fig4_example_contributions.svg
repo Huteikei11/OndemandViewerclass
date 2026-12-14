@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="830" viewBox="0 0 1800 830">
+  <style>
+    text { font-family: 'Yu Gothic UI','Yu Gothic','Meiryo','Hiragino Sans','Noto Sans JP',sans-serif; fill: #0b0b0b; }
+    .sub { fill: #52514e; }
+    .muted { fill: #898781; }
+    .white { fill: #ffffff; }
+    .b { font-weight: 700; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d6336c"/>
+    </marker>
+  </defs>
+  <rect width="1800" height="830" fill="#ffffff"/>
+  <rect x="40" y="34" width="26" height="18" fill="#2a78d6"/>
+  <text x="76.0" y="50.0" font-size="22" text-anchor="start">目の位置の寄与</text>
+  <rect x="290" y="34" width="26" height="18" fill="#eb6834"/>
+  <text x="326.0" y="50.0" font-size="22" text-anchor="start">顔の向きの寄与</text>
+  <path d="M560,43 l11,-11 l11,11 l-11,11 z" fill="#0b0b0b"/>
+  <text x="592.0" y="50.0" font-size="22" text-anchor="start">予測した u（＋切片）</text>
+  <rect x="897.0" y="110" width="266.0" height="530" fill="#2a78d6" fill-opacity="0.12"/>
+  <text x="1030.0" y="96.0" font-size="20" text-anchor="middle" class="sub">「画面中央」と判定される範囲（|u| ＜ 0.35）</text>
+  <line x1="1030" y1="110" x2="1030" y2="640" stroke="#52514e" stroke-width="2"/>
+  <line x1="536.0" y1="640" x2="1524.0" y2="640" stroke="#52514e" stroke-width="2"/>
+  <line x1="650" y1="640" x2="650" y2="648" stroke="#52514e" stroke-width="2"/>
+  <text x="650.0" y="674.0" font-size="20" text-anchor="middle" class="sub">−1.0</text>
+  <line x1="840.0" y1="640" x2="840.0" y2="648" stroke="#52514e" stroke-width="2"/>
+  <text x="840.0" y="674.0" font-size="20" text-anchor="middle" class="sub">−0.5</text>
+  <line x1="1030" y1="640" x2="1030" y2="648" stroke="#52514e" stroke-width="2"/>
+  <text x="1030.0" y="674.0" font-size="20" text-anchor="middle" class="sub">0</text>
+  <line x1="1220.0" y1="640" x2="1220.0" y2="648" stroke="#52514e" stroke-width="2"/>
+  <text x="1220.0" y="674.0" font-size="20" text-anchor="middle" class="sub">+0.5</text>
+  <line x1="1410" y1="640" x2="1410" y2="648" stroke="#52514e" stroke-width="2"/>
+  <text x="1410.0" y="674.0" font-size="20" text-anchor="middle" class="sub">+1.0</text>
+  <text x="536.0" y="710.0" font-size="20" text-anchor="start" class="sub">← 画面の左</text>
+  <text x="1524.0" y="710.0" font-size="20" text-anchor="end" class="sub">画面の右 →</text>
+  <text x="1030.0" y="710.0" font-size="20" text-anchor="middle" class="sub">画面上の位置 u（中央 0・端 ±1）</text>
+  <text x="40.0" y="150.0" font-size="24" text-anchor="start" class="b">顔を左に向けたまま、中央の点を見る</text>
+  <text x="60.0" y="198.0" font-size="22" text-anchor="start">顔の向きのステップあり</text>
+  <text x="60.0" y="226.0" font-size="20" text-anchor="start" class="sub">（本手法）</text>
+  <rect x="1030.0" y="178" width="276.8" height="22" rx="4" fill="#2a78d6"/>
+  <rect x="1017.0" y="208" width="289.8" height="22" rx="4" fill="#eb6834"/>
+  <line x1="1306.8" y1="200" x2="1306.8" y2="208" stroke="#52514e" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <text x="1314.8" y="196.0" font-size="18" text-anchor="start" class="sub">目 +0.73</text>
+  <text x="1009.0" y="226.0" font-size="18" text-anchor="end" class="sub">顔 −0.76</text>
+  <path d="M1023.6,232 l11,11 l-11,11 l-11,-11 z" fill="#0b0b0b"/>
+  <text x="1560.0" y="204.0" font-size="24" text-anchor="start" class="b">u = −0.02</text>
+  <text x="1560.0" y="232.0" font-size="21" text-anchor="start">中央と判定 ✓</text>
+  <text x="60.0" y="294.0" font-size="22" text-anchor="start">顔の向きのステップなし</text>
+  <text x="60.0" y="322.0" font-size="20" text-anchor="start" class="sub">（9点だけ）</text>
+  <rect x="1030.0" y="274" width="281.5" height="22" rx="4" fill="#2a78d6"/>
+  <rect x="1178.8" y="304" width="132.7" height="22" rx="4" fill="#eb6834"/>
+  <line x1="1311.5" y1="296" x2="1311.5" y2="304" stroke="#52514e" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <text x="1319.5" y="292.0" font-size="18" text-anchor="start" class="sub">目 +0.74</text>
+  <text x="1170.8" y="322.0" font-size="18" text-anchor="end" class="sub">顔 −0.35</text>
+  <path d="M1178.8,328 l11,11 l-11,11 l-11,-11 z" fill="#0b0b0b"/>
+  <text x="1560.0" y="300.0" font-size="24" text-anchor="start" class="b">u = +0.39</text>
+  <text x="1560.0" y="328.0" font-size="21" text-anchor="start" class="b">中央の外と判定 ✗</text>
+  <text x="40.0" y="402.0" font-size="24" text-anchor="start" class="b">顔を右に向けたまま、中央の点を見る</text>
+  <text x="60.0" y="450.0" font-size="22" text-anchor="start">顔の向きのステップあり</text>
+  <text x="60.0" y="478.0" font-size="20" text-anchor="start" class="sub">（本手法）</text>
+  <rect x="624.5" y="430" width="405.5" height="22" rx="4" fill="#2a78d6"/>
+  <rect x="624.5" y="460" width="333.1" height="22" rx="4" fill="#eb6834"/>
+  <line x1="624.5" y1="452" x2="624.5" y2="460" stroke="#52514e" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <text x="616.5" y="448.0" font-size="18" text-anchor="end" class="sub">目 −1.07</text>
+  <text x="965.6" y="478.0" font-size="18" text-anchor="start" class="sub">顔 +0.88</text>
+  <path d="M964.1,484 l11,11 l-11,11 l-11,-11 z" fill="#0b0b0b"/>
+  <text x="1560.0" y="456.0" font-size="24" text-anchor="start" class="b">u = −0.17</text>
+  <text x="1560.0" y="484.0" font-size="21" text-anchor="start">中央と判定 ✓</text>
+  <text x="60.0" y="546.0" font-size="22" text-anchor="start">顔の向きのステップなし</text>
+  <text x="60.0" y="574.0" font-size="20" text-anchor="start" class="sub">（9点だけ）</text>
+  <rect x="617.6" y="526" width="412.4" height="22" rx="4" fill="#2a78d6"/>
+  <rect x="617.6" y="556" width="152.5" height="22" rx="4" fill="#eb6834"/>
+  <line x1="617.6" y1="548" x2="617.6" y2="556" stroke="#52514e" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <text x="609.6" y="544.0" font-size="18" text-anchor="end" class="sub">目 −1.09</text>
+  <text x="778.1" y="574.0" font-size="18" text-anchor="start" class="sub">顔 +0.40</text>
+  <path d="M770.1,580 l11,11 l-11,11 l-11,-11 z" fill="#0b0b0b"/>
+  <text x="1560.0" y="552.0" font-size="24" text-anchor="start" class="b">u = −0.68</text>
+  <text x="1560.0" y="580.0" font-size="21" text-anchor="start" class="b">中央の外と判定 ✗</text>
+  <text x="40.0" y="770.0" font-size="18" text-anchor="start" class="sub">式：u ＝ β₁·z(目の位置) ＋ β₂·z(顔の向き) ＋ c。z は 9 点で標準化した値（顔を左に向けたとき z(顔の向き) ≈ −24）。</text>
+  <text x="40.0" y="800.0" font-size="18" text-anchor="start" class="sub">顔の向きのステップがあると「顔が向いた分を目が打ち消す」関係を学習でき、顔を横に向けていても中央を見ていると正しく推定できる。</text>
+
+</svg>
