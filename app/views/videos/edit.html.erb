@@ -133,6 +133,17 @@
 
             <div class="form-group">
               <div class="form-check">
+                <%= form.check_box :confusion_button, class: "form-check-input" %>
+                <%= form.label :confusion_button, "「？」ボタンを表示する（わかりにくい箇所を講師に伝える）", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                オンにすると、動画の下に「？ わからない」ボタンを出します。押した時点の再生位置を記録し、
+                受講者は任意で一言コメントを付けられます。集中度スコアには影響しません。結果は分析画面で見られます。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <div class="form-check">
                 <%= form.check_box :record_gaze, class: "form-check-input" %>
                 <%= form.label :record_gaze, "視線データを記録する（外部解析用）", class: "form-check-label" %>
               </div>

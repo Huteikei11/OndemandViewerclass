@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_11_18_000000) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_15_000000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.string "name", null: false
     t.string "record_type", null: false
@@ -194,6 +194,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_11_18_000000) do
     t.boolean "question_reveal_button", default: false, null: false
     t.boolean "gaze_calibration", default: false, null: false
     t.boolean "gaze_recalibrate_on_question", default: false, null: false
+    t.boolean "confusion_button", default: false, null: false
     t.index ["creator_id"], name: "index_videos_on_creator_id"
   end
 

@@ -79,7 +79,7 @@
 (function() {
   var GAP_SECONDS = 1.5; // サンプル間隔がこれを超えたら線を切る
   var COLORS = { x: '#2a78d6', y: '#eb6834', text: '#52514e', grid: '#e7e6e2', marker: '#52514e' };
-  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [], gaze_recalibration: [10, 3, 2, 3], question_gaze: [4, 2, 1, 2] };
+  var MARKER_DASH = { question_ready: [2, 3], question_display: [2, 3], question_reveal: [7, 4], answer_submit: [], gaze_recalibration: [10, 3, 2, 3], question_gaze: [4, 2, 1, 2], confusion_mark: [1, 3] };
   // 視線マップの色。領域: 画面内の5領域はカテゴリ色（固定の順番）、画面外は4方向をまとめて灰色。
   // 集中度: 青の単色の濃淡（薄い = 低い、濃い = 高い）
   var REGION_GROUPS = ['center', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'off'];

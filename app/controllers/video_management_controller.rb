@@ -199,6 +199,49 @@ class VideoManagementController < ApplicationController
       raw_pauses: raw_pauses
     }
 
+    # 「？」ボタン: confusion_mark（押した再生位置）を30秒ごとに集計し、confusion_comment（任意コメント）を一覧にする
+    confusion_bucket_size = 30
+    confusion_marks = all_events.select { |e| e.event_type == "confusion_mark" && e.video_time }
+    confusion_buckets = confusion_marks.group_by { |e| (e.video_time.to_f / confusion_bucket_size).floor * confusion_bucket_size }
+    confusion_rows = confusion_buckets.map do |time, events|
+      {
+        time: time,
+        label: "#{time / 60}:#{(time % 60).to_s.rjust(2, "0")}",
+        range_label: "#{time / 60}:#{(time % 60).to_s.rjust(2, "0")}〜#{(time + confusion_bucket_size) / 60}:#{((time + confusion_bucket_size) % 60).to_s.rjust(2, "0")}",
+        count: events.size,
+        learners: events.map(&:learning_session_id).uniq.size
+      }
+    end.sort_by { |d| d[:time] }
+
+    comment_events = TimestampEvent
+      .joins(learning_session: :user)
+      .where(learning_sessions: { video_id: @video.id }, event_type: "confusion_comment")
+      .includes(learning_session: :user)
+      .order(:timestamp)
+      .limit(500)
+    confusion_comments = comment_events.filter_map do |e|
+      data = JSON.parse(e.additional_data.to_s) rescue {}
+      text = data["comment"].to_s.strip
+      next if text.empty?
+      vt = (data["markVideoTime"] || e.video_time).to_f
+      user = e.learning_session.user
+      {
+        video_time: vt,
+        label: "#{(vt / 60).floor}:#{(vt % 60).floor.to_s.rjust(2, "0")}",
+        user: user.name.presence || user.email,
+        comment: text
+      }
+    end.sort_by { |c| c[:video_time] }
+
+    @confusion_data = {
+      enabled: @video.confusion_button?,
+      total_marks: confusion_marks.size,
+      total_learners: confusion_marks.map(&:learning_session_id).uniq.size,
+      buckets: confusion_rows,
+      top_buckets: confusion_rows.sort_by { |d| [ -d[:learners], -d[:count], d[:time] ] }.first(5),
+      comments: confusion_comments
+    }
+
     # スキップ分析: video_skip/video_seek の additional_data から from/to を取得
     skip_bucket_size = 30
     skipped_over_buckets = Hash.new(0)
@@ -427,6 +470,10 @@ class VideoManagementController < ApplicationController
             },
             question_gaze: session.timestamp_events.where(event_type: "question_gaze").where.not(video_time: nil).map { |e|
               { time: e.session_elapsed, video_time: e.video_time, description: e.description, details: (JSON.parse(e.additional_data) rescue {}) }
+            },
+            # 「？」ボタンを押した時刻（コメント本文はグラフに出さず、分析画面の「？」ボタンタブで一覧表示）
+            confusion: session.timestamp_events.where(event_type: "confusion_mark").where.not(video_time: nil).map { |e|
+              { time: e.session_elapsed, video_time: e.video_time, description: e.description }
             }
           },
           video_operations: {
@@ -1994,7 +2041,8 @@ class VideoManagementController < ApplicationController
     "question_reveal"  => "「問題を表示」押下",
     "answer_submit"    => "回答送信",
     "question_gaze"    => "問題パネルを見た",
-    "gaze_recalibration" => "再キャリブレーション"
+    "gaze_recalibration" => "再キャリブレーション",
+    "confusion_mark"   => "「？」ボタン"
   }.freeze
 
   # セッション別の視線グラフ用データ。

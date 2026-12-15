@@ -231,6 +231,13 @@
                   スキップ分析
                 </button>
               </li>
+              <% if @confusion_data[:enabled] || @confusion_data[:total_marks] > 0 %>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="confusion-tab" data-bs-toggle="tab" data-bs-target="#confusion" type="button">
+                  「？」ボタン
+                </button>
+              </li>
+              <% end %>
             </ul>
 
             <!-- グラフコンテンツ -->
@@ -997,6 +1004,112 @@
                   <div id="dbClassificationStats" class="row" style="display:none;"></div>
                 </div>
               </div>
+
+              <!-- 「？」ボタン（わかりにくい箇所） -->
+              <% if @confusion_data[:enabled] || @confusion_data[:total_marks] > 0 %>
+              <div class="tab-pane fade" id="confusion" role="tabpanel">
+                <% if @confusion_data[:total_marks] > 0 %>
+                  <div class="alert alert-light border mb-3 py-2">
+                    「？」は全 <strong><%= @confusion_data[:total_marks] %></strong> 回
+                    （<strong><%= @confusion_data[:total_learners] %></strong> セッション）押されました。
+                    コメントは <strong><%= @confusion_data[:comments].size %></strong> 件です。
+                  </div>
+                <% else %>
+                  <div class="alert alert-secondary mb-3 py-2">「？」ボタンはまだ押されていません。</div>
+                <% end %>
+
+                <div class="mb-4">
+                  <h6 class="mb-1">動画位置別「？」の回数（30秒ごと）</h6>
+                  <p class="text-muted small mb-2">棒が高いところほど、わかりにくいと感じた受講者が多い箇所です。</p>
+                  <div style="position: relative; height: 280px;">
+                    <canvas id="confusionChart"></canvas>
+                  </div>
+                </div>
+
+                <div class="row">
+                  <div class="col-md-5 mb-3">
+                    <h6 class="mb-2">多く押された区間</h6>
+                    <% if @confusion_data[:top_buckets].any? %>
+                      <table class="table table-sm">
+                        <thead><tr><th>区間</th><th>セッション数</th><th>回数</th></tr></thead>
+                        <tbody>
+                          <% @confusion_data[:top_buckets].each do |b| %>
+                            <tr><td><%= b[:range_label] %></td><td><%= b[:learners] %></td><td><%= b[:count] %></td></tr>
+                          <% end %>
+                        </tbody>
+                      </table>
+                    <% else %>
+                      <p class="text-muted small">データがありません。</p>
+                    <% end %>
+                  </div>
+                  <div class="col-md-7 mb-3">
+                    <h6 class="mb-2">コメント（再生位置順）</h6>
+                    <% if @confusion_data[:comments].any? %>
+                      <div style="max-height: 320px; overflow-y: auto;">
+                        <table class="table table-sm">
+                          <thead><tr><th style="width:70px;">位置</th><th style="width:140px;">受講者</th><th>コメント</th></tr></thead>
+                          <tbody>
+                            <% @confusion_data[:comments].each do |c| %>
+                              <tr><td><%= c[:label] %></td><td><%= c[:user] %></td><td><%= c[:comment] %></td></tr>
+                            <% end %>
+                          </tbody>
+                        </table>
+                      </div>
+                    <% else %>
+                      <p class="text-muted small">コメントはまだありません。</p>
+                    <% end %>
+                  </div>
+                </div>
+
+                <script>
+                  (function() {
+                    var confusionBuckets = <%= raw @confusion_data[:buckets].map { |b| b.slice(:label, :count, :learners) }.to_json %>;
+                    var confusionChartInstance = null;
+                    document.getElementById('confusion-tab')?.addEventListener('shown.bs.tab', function() {
+                      if (confusionChartInstance) { confusionChartInstance.destroy(); confusionChartInstance = null; }
+                      var canvas = document.getElementById('confusionChart');
+                      if (!canvas) return;
+                      if (confusionBuckets.length === 0) {
+                        canvas.parentElement.innerHTML = '<p class="text-muted text-center py-4">「？」のデータがありません</p>';
+                        return;
+                      }
+                      confusionChartInstance = new Chart(canvas, {
+                        type: 'bar',
+                        data: {
+                          labels: confusionBuckets.map(function(d) { return d.label; }),
+                          datasets: [{
+                            label: '「？」の回数',
+                            data: confusionBuckets.map(function(d) { return d.count; }),
+                            backgroundColor: 'rgba(255, 193, 7, 0.7)',
+                            borderColor: 'rgba(255, 193, 7, 1)',
+                            borderWidth: 1
+                          }]
+                        },
+                        options: {
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                              callbacks: {
+                                label: function(ctx) {
+                                  var d = confusionBuckets[ctx.dataIndex];
+                                  return ['回数: ' + d.count + '回', 'セッション数: ' + d.learners];
+                                }
+                              }
+                            }
+                          },
+                          scales: {
+                            x: { title: { display: true, text: '動画内位置（分:秒）' } },
+                            y: { title: { display: true, text: '回数' }, beginAtZero: true, ticks: { precision: 0 } }
+                          }
+                        }
+                      });
+                    });
+                  })();
+                </script>
+              </div>
+              <% end %>
 
               <!-- 9. 一時停止ヒートマップ -->
               <div class="tab-pane fade" id="pause-heatmap" role="tabpanel">
@@ -3359,6 +3472,7 @@ function initializeAnalyticsCharts() {
     const quickCheckColor = '#17a2b8'; // 水色（速い問題確認用）
     const questionGazeColor = '#0d6efd'; // 青（問題パネルを見た：キャリブレーション後の視線で判定）
     const questionRevealColor = '#198754'; // 緑（「問題を表示」ボタンを押した）
+    const confusionColor = '#ffc107'; // 黄（「？」ボタンを押した）
 
     // 集中度スコアで色を決定する関数
     const getColorByScore = (score) => {
@@ -3564,12 +3678,13 @@ function initializeAnalyticsCharts() {
       const toPoints = list => (list || []).map(m => ({ x: Math.round(m.time * 10) / 10, y: m.video_time, description: m.description, details: m.details }));
       const lazyMarkers = session.response_markers || {};
       const resp = responseTimeMarkers.find(r => r.session_id === session.session_id) ||
-        ((lazyMarkers.quick_check || []).length || (lazyMarkers.question_gaze || []).length || (lazyMarkers.question_reveal || []).length ? {
+        ((lazyMarkers.quick_check || []).length || (lazyMarkers.question_gaze || []).length || (lazyMarkers.question_reveal || []).length || (lazyMarkers.confusion || []).length ? {
           session_id: session.session_id,
           label: session.label,
           quick_check: toPoints(lazyMarkers.quick_check),
           question_gaze: toPoints(lazyMarkers.question_gaze),
-          question_reveal: toPoints(lazyMarkers.question_reveal)
+          question_reveal: toPoints(lazyMarkers.question_reveal),
+          confusion: toPoints(lazyMarkers.confusion)
         } : null);
       console.log(`[反応速度デバッグ] セッション ${session.session_id} のマーカー検索結果:`, resp);
       if (resp) {
@@ -3613,6 +3728,12 @@ function initializeAnalyticsCharts() {
             allResponses.push({ ...point, style: 'rectRounded', type: '「問題を表示」押下', color: questionRevealColor });
           });
         }
+
+        // 「？」ボタンを押したマーカー（三角▲、黄色）
+        const confusionPoints = (resp.confusion && resp.confusion.length > 0) ? resp.confusion : toPoints(lazyMarkers.confusion);
+        confusionPoints.forEach(point => {
+          allResponses.push({ ...point, style: 'triangle', type: '「？」ボタン', color: confusionColor });
+        });
 
         // 問題パネルを見たマーカー（十字＋、青）
         if (resp.question_gaze && resp.question_gaze.length > 0) {

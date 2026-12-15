@@ -366,6 +366,18 @@
           <a href="<%= url_for(@video.pdf_file) %>" target="_blank" class="btn btn-primary">講義資料を開く</a>
         <% end %>
         <%= link_to '戻る', root_path, class: "btn btn-secondary" %>
+        <% if @video.confusion_button? %>
+          <!-- 「？」ボタン: わかりにくい箇所を講師に伝える（押した時点の再生位置を記録、コメントは任意） -->
+          <span class="confusion-area" id="confusion-area">
+            <button type="button" class="btn btn-outline-warning confusion-btn" id="confusion-btn" title="わかりにくいところで押すと、講師に伝わります">？ わからない</button>
+            <span class="confusion-comment" id="confusion-comment" style="display:none;">
+              <input type="text" id="confusion-comment-input" class="form-control form-control-sm" maxlength="100" placeholder="コメントは任意" autocomplete="off">
+              <button type="button" class="btn btn-sm btn-warning" id="confusion-comment-send">送る</button>
+              <button type="button" class="btn btn-sm btn-link text-light" id="confusion-comment-close">閉じる</button>
+            </span>
+            <span class="confusion-toast" id="confusion-toast" style="display:none;">記録しました</span>
+          </span>
+        <% end %>
         <% if @video.gaze_calibration? %>
           <span class="gaze-calib-status" id="gaze-calib-status">
             <span id="gaze-calib-status-text">視線キャリブレーション: 未実施</span>
@@ -1000,6 +1012,32 @@
     gap: 10px;
   }
   
+  /* 「？」ボタン */
+  .confusion-area {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .confusion-btn {
+    font-weight: bold;
+  }
+  .confusion-comment {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .confusion-comment input {
+    width: 180px;
+  }
+  .confusion-comment input::placeholder {
+    color: #aaa;
+    opacity: 0.7;
+  }
+  .confusion-toast {
+    font-size: 13px;
+    color: #ffc107;
+  }
+
   .side-panel {
     flex: 2;
     display: flex;
@@ -6408,6 +6446,82 @@ function initializeVideoPlayer() {
     }, 500);
   });
   
+  // 「？」ボタン: わかりにくい箇所を講師に伝える
+  // 押した瞬間に confusion_mark を記録し、コメント（任意）は送ったときに confusion_comment として別に記録する。
+  // 集中度スコアには影響させない（score は変えず、加点・減点の処理も呼ばない）。
+  (function setupConfusionButton() {
+    const btn = document.getElementById('confusion-btn');
+    if (!btn) return; // 動画の設定でオフのとき
+    const commentBox = document.getElementById('confusion-comment');
+    const commentInput = document.getElementById('confusion-comment-input');
+    const sendBtn = document.getElementById('confusion-comment-send');
+    const closeBtn = document.getElementById('confusion-comment-close');
+    const toast = document.getElementById('confusion-toast');
+    const DEBOUNCE_MS = 5000; // 5秒以内の連打は1回として数える
+    let lastPressAt = 0;
+    let markSeq = 0;
+    let currentMark = null; // コメントを付ける対象の「？」
+    let toastTimer = null;
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.style.display = 'inline';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.style.display = 'none'; }, 2000);
+    }
+
+    function closeComment() {
+      commentBox.style.display = 'none';
+      commentInput.value = '';
+      currentMark = null;
+    }
+
+    btn.addEventListener('click', function() {
+      const now = Date.now();
+      if (now - lastPressAt < DEBOUNCE_MS && currentMark) {
+        // 連打は記録せず、コメント欄に戻すだけ
+        commentInput.focus();
+        return;
+      }
+      lastPressAt = now;
+      const video = document.getElementById('video-player');
+      markSeq += 1;
+      currentMark = {
+        markId: `${now}-${markSeq}`,
+        markVideoTime: video ? video.currentTime : 0
+      };
+      concentrationTracker.addTimestamp('confusion_mark', '「？」ボタン', {
+        markId: currentMark.markId,
+        videoPaused: video ? video.paused : null
+      });
+      commentBox.style.display = 'inline-flex';
+      commentInput.value = '';
+      commentInput.focus();
+      showToast('記録しました');
+    });
+
+    function sendComment() {
+      const text = commentInput.value.trim();
+      if (!currentMark) { closeComment(); return; }
+      if (text) {
+        concentrationTracker.addTimestamp('confusion_comment', '「？」コメント', {
+          markId: currentMark.markId,
+          markVideoTime: currentMark.markVideoTime,
+          comment: text
+        });
+        showToast('コメントを送りました');
+      }
+      closeComment();
+    }
+
+    sendBtn.addEventListener('click', sendComment);
+    closeBtn.addEventListener('click', closeComment);
+    commentInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendComment(); }
+      if (e.key === 'Escape') { closeComment(); }
+    });
+  })();
+
   let activeQuestion = null;
   let questionCloseTimer = null; // 問題を閉じるタイマーID
   let videoCheckInterval;
