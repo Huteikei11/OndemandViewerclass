@@ -21,6 +21,15 @@ class Video < ApplicationRecord
   validates :title, presence: true
   validates :video_file, presence: true
   validates :password, presence: true, if: :password_required?
+  # 視聴後テスト（Googleフォームなど）: http(s) のURLだけ受け付ける
+  validates :post_test_url, length: { maximum: 2000 },
+            format: { with: /\Ahttps?:\/\/[^\s"'<>]+\z/i, message: "は http:// か https:// で始まるURLを入れてください" },
+            allow_blank: true
+  # 受講者を識別する値を渡す項目名（Googleフォームの事前入力リンクにある entry.数字）
+  validates :post_test_id_entry, format: { with: /\Aentry\.\d+\z/, message: "は entry.123456789 の形で入れてください" },
+            allow_blank: true
+
+  before_validation :normalize_post_test_fields
 
   # 限定公開がfalseの場合、パスワードをクリア
   before_save :clear_password_if_not_private
@@ -55,6 +64,11 @@ class Video < ApplicationRecord
     if !is_private? && password_digest.present?
       self.password_digest = nil
     end
+  end
+
+  def normalize_post_test_fields
+    self.post_test_url = post_test_url.to_s.strip.presence
+    self.post_test_id_entry = post_test_id_entry.to_s.strip.presence
   end
 
   def password_required?

@@ -144,6 +144,35 @@
 
             <div class="form-group">
               <div class="form-check">
+                <%= form.check_box :watch_complete_button, class: "form-check-input" %>
+                <%= form.label :watch_complete_button, "動画の終わりで「視聴完了」ボタンを表示する", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                動画の最後まで再生したとき（または95%を過ぎたとき）に、動画の下へ「視聴完了」ボタンを出します。
+                押した時刻と、そのページで実際に再生した割合（早送り・スキップした部分は数えない）を記録します。集中度スコアには影響しません。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <%= form.label :post_test_url, "視聴後テストのURL（Googleフォームなど・任意）" %>
+              <%= form.url_field :post_test_url, class: "form-control", placeholder: "https://docs.google.com/forms/d/e/…/viewform" %>
+              <small class="form-text text-muted">
+                入れておくと、「視聴完了」を押したあとに「視聴後テストへ進む」リンクを出します（新しいタブで開きます）。空なら出しません。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <%= form.label :post_test_id_entry, "視聴後テストに渡す識別用の項目名（任意）" %>
+              <%= form.text_field :post_test_id_entry, class: "form-control", placeholder: "entry.123456789" %>
+              <small class="form-text text-muted">
+                空なら何も渡しません。入れると、Googleフォームのその項目に<strong>このシステムのセッション番号</strong>（数字だけ。名前やメールアドレスは渡しません）を事前入力し、
+                フォームの回答と視聴ログを後で突き合わせられるようにします。項目名は、フォームの「事前入力したURLを取得」で作ったURLの <code>entry.数字</code> の部分です。
+                この場合、上のURLは forms.gle の短縮URLではなく <code>docs.google.com/forms/…/viewform</code> の形にしてください。
+              </small>
+            </div>
+
+            <div class="form-group">
+              <div class="form-check">
                 <%= form.check_box :record_gaze, class: "form-check-input" %>
                 <%= form.label :record_gaze, "視線データを記録する（外部解析用）", class: "form-check-label" %>
               </div>

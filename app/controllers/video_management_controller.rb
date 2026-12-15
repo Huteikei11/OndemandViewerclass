@@ -242,6 +242,44 @@ class VideoManagementController < ApplicationController
       comments: confusion_comments
     }
 
+    # 視聴完了ボタン: watch_complete（押した記録と再生した割合）と post_test_open（視聴後テストを開いた）をセッションごとにまとめる
+    parse_event_data = lambda do |e|
+      d = e.additional_data
+      d = (JSON.parse(d) rescue {}) if d.is_a?(String)
+      d.is_a?(Hash) ? d : {}
+    end
+    wc_events = TimestampEvent
+      .joins(:learning_session)
+      .where(learning_sessions: { video_id: @video.id }, event_type: %w[watch_complete post_test_open])
+      .includes(learning_session: :user)
+      .order(:timestamp)
+      .limit(5000)
+    watch_rows = wc_events.group_by(&:learning_session_id).filter_map do |session_id, events|
+      complete = events.find { |e| e.event_type == "watch_complete" }
+      opened = events.any? { |e| e.event_type == "post_test_open" }
+      next unless complete || opened
+      data = complete ? parse_event_data.call(complete) : {}
+      user = events.first.learning_session.user
+      ratio = data["watchedRatio"]
+      {
+        session_id: session_id,
+        user: user.name.presence || user.email,
+        completed_at: complete&.timestamp,
+        watched_percent: ratio.nil? ? nil : (ratio.to_f * 100).round,
+        reached_end: data["reachedEnd"],
+        opened_test: opened
+      }
+    end.sort_by { |r| r[:completed_at] || Time.at(0) }
+
+    @watch_complete_data = {
+      enabled: @video.watch_complete_button?,
+      post_test_url: @video.post_test_url,
+      total_sessions: @total_sessions,
+      completed: watch_rows.count { |r| r[:completed_at] },
+      opened_test: watch_rows.count { |r| r[:opened_test] },
+      rows: watch_rows
+    }
+
     # スキップ分析: video_skip/video_seek の additional_data から from/to を取得
     skip_bucket_size = 30
     skipped_over_buckets = Hash.new(0)

@@ -238,6 +238,13 @@
                 </button>
               </li>
               <% end %>
+              <% if @watch_complete_data[:enabled] || @watch_complete_data[:rows].any? %>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="watch-complete-tab" data-bs-toggle="tab" data-bs-target="#watch-complete" type="button">
+                  視聴完了
+                </button>
+              </li>
+              <% end %>
             </ul>
 
             <!-- グラフコンテンツ -->
@@ -1108,6 +1115,45 @@
                     });
                   })();
                 </script>
+              </div>
+              <% end %>
+
+              <!-- 視聴完了ボタン・視聴後テスト -->
+              <% if @watch_complete_data[:enabled] || @watch_complete_data[:rows].any? %>
+              <div class="tab-pane fade" id="watch-complete" role="tabpanel">
+                <div class="alert alert-light border mb-3 py-2">
+                  全 <strong><%= @watch_complete_data[:total_sessions] %></strong> セッションのうち、
+                  「視聴完了」を押したのは <strong><%= @watch_complete_data[:completed] %></strong> セッション、
+                  視聴後テストを開いたのは <strong><%= @watch_complete_data[:opened_test] %></strong> セッションです。
+                  <% if @watch_complete_data[:post_test_url].blank? %>
+                    <br><span class="text-muted small">視聴後テストのURLは設定されていません（動画の編集画面で設定できます）。</span>
+                  <% end %>
+                </div>
+                <p class="text-muted small mb-2">
+                  「再生した割合」は、視聴完了を押したページで実際に再生した部分の割合です（早送り・スキップした部分は含みません。ページの再読み込みや再開より前の再生も含みません）。
+                  視聴後テストの回答はGoogleフォーム側にあるので、セッション番号で突き合わせてください。
+                </p>
+                <% if @watch_complete_data[:rows].any? %>
+                  <div style="max-height: 420px; overflow-y: auto;">
+                    <table class="table table-sm">
+                      <thead><tr><th>セッション番号</th><th>受講者</th><th>視聴完了</th><th>再生した割合</th><th>最後まで再生</th><th>テストを開いた</th></tr></thead>
+                      <tbody>
+                        <% @watch_complete_data[:rows].each do |r| %>
+                          <tr>
+                            <td><%= r[:session_id] %></td>
+                            <td><%= r[:user] %></td>
+                            <td><%= r[:completed_at] ? r[:completed_at].strftime("%Y/%m/%d %H:%M") : "—" %></td>
+                            <td><%= r[:watched_percent].nil? ? "—" : "#{r[:watched_percent]}%" %></td>
+                            <td><%= r[:reached_end].nil? ? "—" : (r[:reached_end] ? "はい" : "いいえ") %></td>
+                            <td><%= r[:opened_test] ? "はい" : "いいえ" %></td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
+                <% else %>
+                  <div class="alert alert-secondary mb-3 py-2">まだ「視聴完了」は押されていません。</div>
+                <% end %>
               </div>
               <% end %>
 
