@@ -52,6 +52,12 @@
               <% end %>
               <small class="text-muted d-block mt-1">各問題の回答統計</small>
             </div>
+            <div class="col-md-6">
+              <%= link_to video_management_export_question_rewinds_path(video_id: @video, format: :csv), class: "btn btn-success w-100", data: { turbo: false } do %>
+                <i class="bi bi-file-earmark-spreadsheet"></i> 問題表示中の巻き戻し
+              <% end %>
+              <small class="text-muted d-block mt-1">1行1回の問題表示。巻き戻した回数・戻した位置・正誤（巻き戻さなかった表示も含む）</small>
+            </div>
           </div>
 
           <p class="fw-semibold mb-1 mt-3 small text-muted">視線データ（外部解析用）</p>
@@ -242,6 +248,13 @@
               <li class="nav-item" role="presentation">
                 <button class="nav-link" id="watch-complete-tab" data-bs-toggle="tab" data-bs-target="#watch-complete" type="button">
                   視聴完了
+                </button>
+              </li>
+              <% end %>
+              <% if @questions.any? %>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="question-rewind-tab" data-bs-toggle="tab" data-bs-target="#question-rewind" type="button">
+                  問題中の巻き戻し
                 </button>
               </li>
               <% end %>
@@ -1154,6 +1167,122 @@
                 <% else %>
                   <div class="alert alert-secondary mb-3 py-2">まだ「視聴完了」は押されていません。</div>
                 <% end %>
+              </div>
+              <% end %>
+
+              <!-- 問題表示中の巻き戻し（答えを探して戻ったか） -->
+              <% if @questions.any? %>
+              <% rd = @question_rewind_data %>
+              <div class="tab-pane fade" id="question-rewind" role="tabpanel">
+                <% if rd[:windows] > 0 %>
+                  <div class="alert alert-light border mb-3 py-2">
+                    問題の表示は全 <strong><%= rd[:windows] %></strong> 回
+                    （<strong><%= rd[:learners] %></strong> 人）。そのうち問題文が出てから回答するまでに巻き戻したのは
+                    <strong><%= rd[:rewound_windows] %></strong> 回
+                    （<strong><%= rd[:rewound_learners] %></strong> 人）です。
+                    <br><span class="text-muted small">
+                      参考: 回答後<%= rd[:after_window_sec] %>秒以内の巻き戻し <%= rd[:after_windows] %> 回、
+                      「問題を表示」を押す前の巻き戻し <%= rd[:before_reveal_windows] %> 回。
+                      <% if rd[:unmatched] > 0 %>どの問題か判定できなかった表示 <%= rd[:unmatched] %> 回は集計から除いています（CSVには「不明」で出ます）。<% end %>
+                    </span>
+                  </div>
+                <% else %>
+                  <div class="alert alert-secondary mb-3 py-2">問題が表示された記録がまだありません。</div>
+                <% end %>
+
+                <p class="text-muted small mb-2">
+                  <strong>数え方:</strong> 問題文が表示されてから回答を送信するまでに、再生位置を2秒より前へ戻した操作（イベントログの <code>video_skip</code> / <code>video_seek</code> で to &lt; from のもの）を「問題表示中の巻き戻し」としています。
+                  プレーヤーは2秒以下のシークを記録しないため、それより小さい戻しは数えられません。
+                  正誤はその問題への最初の回答で判定しています。
+                </p>
+
+                <div class="mb-4">
+                  <h6 class="mb-1">問題ごとの巻き戻し</h6>
+                  <div class="table-responsive">
+                    <table class="table table-sm">
+                      <thead>
+                        <tr>
+                          <th>問題（位置）</th><th>表示回数</th><th>巻き戻した</th><th>平均の戻し量</th>
+                          <th>正答率（巻き戻しあり）</th><th>正答率（なし）</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <% rd[:questions].each do |qs| %>
+                          <tr>
+                            <td><%= qs[:label] %> <span class="text-muted small"><%= qs[:question].content.to_s.truncate(30) %></span></td>
+                            <td><%= qs[:shown] %></td>
+                            <td><%= qs[:rewound] %><%= qs[:rewound_percent] ? "（#{qs[:rewound_percent]}%）" : "" %></td>
+                            <td><%= qs[:avg_rewind_sec] ? "#{qs[:avg_rewind_sec]}秒" : "—" %></td>
+                            <td><%= qs[:accuracy_rewound] ? "#{qs[:accuracy_rewound]}%（#{qs[:judged_rewound]}件）" : "—" %></td>
+                            <td><%= qs[:accuracy_not_rewound] ? "#{qs[:accuracy_not_rewound]}%（#{qs[:judged_not_rewound]}件）" : "—" %></td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div style="position: relative; height: 260px;">
+                    <canvas id="questionRewindChart"></canvas>
+                  </div>
+                </div>
+
+                <h6 class="mb-2">巻き戻しの一覧<% if rd[:list_total] > rd[:list].size %> <span class="text-muted small">（先頭<%= rd[:list].size %>件 / 全<%= rd[:list_total] %>件。全件はCSVで）</span><% end %></h6>
+                <% if rd[:list].any? %>
+                  <div style="max-height: 360px; overflow-y: auto;">
+                    <table class="table table-sm">
+                      <thead><tr><th>問題</th><th>受講者</th><th>問題文が出てから</th><th>戻した位置</th><th>戻した量</th><th>正誤</th></tr></thead>
+                      <tbody>
+                        <% rd[:list].each do |x| %>
+                          <tr>
+                            <td><%= x[:question_label] %></td>
+                            <td><%= x[:user] %></td>
+                            <td><%= x[:delay] %>秒後</td>
+                            <td><%= "#{(x[:from].to_i / 60)}:#{(x[:from].to_i % 60).to_s.rjust(2, "0")} → #{(x[:to].to_i / 60)}:#{(x[:to].to_i % 60).to_s.rjust(2, "0")}" %></td>
+                            <td><%= x[:amount] %>秒</td>
+                            <td><%= x[:is_correct].nil? ? "—" : (x[:is_correct] ? "正解" : "不正解") %></td>
+                          </tr>
+                        <% end %>
+                      </tbody>
+                    </table>
+                  </div>
+                <% else %>
+                  <p class="text-muted small">問題表示中の巻き戻しはまだありません。</p>
+                <% end %>
+
+                <script>
+                  (function() {
+                    var rewindStats = <%= raw rd[:questions].map { |q| { label: q[:label], shown: q[:shown], rewound: q[:rewound] } }.to_json %>;
+                    var rewindChartInstance = null;
+                    document.getElementById('question-rewind-tab')?.addEventListener('shown.bs.tab', function() {
+                      if (rewindChartInstance) { rewindChartInstance.destroy(); rewindChartInstance = null; }
+                      var canvas = document.getElementById('questionRewindChart');
+                      if (!canvas) return;
+                      if (rewindStats.every(function(d) { return d.shown === 0; })) {
+                        canvas.parentElement.innerHTML = '<p class="text-muted text-center py-4">問題表示の記録がありません</p>';
+                        return;
+                      }
+                      rewindChartInstance = new Chart(canvas, {
+                        type: 'bar',
+                        data: {
+                          labels: rewindStats.map(function(d) { return d.label; }),
+                          datasets: [
+                            { label: '巻き戻した', data: rewindStats.map(function(d) { return d.rewound; }),
+                              backgroundColor: 'rgba(13, 110, 253, 0.7)', stack: 's' },
+                            { label: '巻き戻さなかった', data: rewindStats.map(function(d) { return d.shown - d.rewound; }),
+                              backgroundColor: 'rgba(173, 181, 189, 0.5)', stack: 's' }
+                          ]
+                        },
+                        options: {
+                          responsive: true,
+                          maintainAspectRatio: false,
+                          scales: {
+                            x: { stacked: true, title: { display: true, text: '問題の位置（分:秒）' } },
+                            y: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: '問題の表示回数' } }
+                          }
+                        }
+                      });
+                    });
+                  })();
+                </script>
               </div>
               <% end %>
 

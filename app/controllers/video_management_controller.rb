@@ -280,6 +280,51 @@ class VideoManagementController < ApplicationController
       rows: watch_rows
     }
 
+    # 問題表示時の巻き戻し（2026WINFの指摘）: 問題文が出てから回答するまでの後退シーク
+    # 判定のしかたは app/lib/question_rewind_detector.rb を参照（読み取りのみ）
+    rewind_rows = question_rewind_rows
+    rewind_known = rewind_rows.select { |r| r[:question_id] }
+    rewind_question_stats = @questions.map do |q|
+      rows = rewind_known.select { |r| r[:question_id] == q.id }
+      rewound = rows.select { |r| r[:during_count] > 0 }
+      not_rewound = rows - rewound
+      accuracy = lambda do |list|
+        judged = list.reject { |r| r[:is_correct].nil? }
+        judged.empty? ? nil : (judged.count { |r| r[:is_correct] }.to_f / judged.size * 100).round(1)
+      end
+      {
+        question: q,
+        label: "#{q.time_position.to_i / 60}:#{(q.time_position.to_i % 60).to_s.rjust(2, "0")}",
+        shown: rows.size,
+        rewound: rewound.size,
+        rewound_percent: rows.empty? ? nil : (rewound.size.to_f / rows.size * 100).round(1),
+        avg_rewind_sec: rewound.empty? ? nil : (rewound.sum { |r| r[:during_total_sec] } / rewound.size).round(1),
+        accuracy_rewound: accuracy.call(rewound),
+        accuracy_not_rewound: accuracy.call(not_rewound),
+        judged_rewound: rewound.count { |r| !r[:is_correct].nil? },
+        judged_not_rewound: not_rewound.count { |r| !r[:is_correct].nil? }
+      }
+    end
+    rewind_list = rewind_known.flat_map do |r|
+      r[:rewinds].map do |rw|
+        { user: r[:user_label], question_label: r[:question_label], delay: (rw[:at] - (r[:revealed_at] || r[:shown_at])).round(1),
+          from: rw[:from], to: rw[:to], amount: rw[:amount], is_correct: r[:is_correct] }
+      end
+    end
+    @question_rewind_data = {
+      windows: rewind_known.size,
+      rewound_windows: rewind_known.count { |r| r[:during_count] > 0 },
+      learners: rewind_known.map { |r| r[:user_id] }.uniq.size,
+      rewound_learners: rewind_known.select { |r| r[:during_count] > 0 }.map { |r| r[:user_id] }.uniq.size,
+      after_windows: rewind_known.count { |r| r[:after_count] > 0 },
+      before_reveal_windows: rewind_known.count { |r| r[:before_reveal_count] > 0 },
+      unmatched: rewind_rows.size - rewind_known.size,
+      after_window_sec: QuestionRewindDetector::AFTER_ANSWER_WINDOW.to_i,
+      questions: rewind_question_stats,
+      list: rewind_list.sort_by { |x| [ x[:question_label].to_s, x[:user].to_s ] }.first(300),
+      list_total: rewind_list.size
+    }
+
     # スキップ分析: video_skip/video_seek の additional_data から from/to を取得
     skip_bucket_size = 30
     skipped_over_buckets = Hash.new(0)
@@ -1676,6 +1721,46 @@ class VideoManagementController < ApplicationController
     send_data csv_data, filename: "pause_analysis_#{@video.id}_#{Time.current.strftime('%Y%m%d')}.csv", type: "text/csv; charset=utf-8"
   end
 
+  # 問題表示時の巻き戻し: 1行 = 1回の問題表示（巻き戻さなかった表示も出すので、巻き戻しの有無で比較できる）
+  def export_question_rewinds
+    require "csv"
+
+    rows = question_rewind_rows
+
+    csv_data = "\uFEFF" + CSV.generate(headers: true, encoding: "UTF-8") do |csv|
+      csv << [
+        "セッションID", "ユーザー名", "問題ID", "問題の表示位置(秒)",
+        "問題が出た_セッション経過(秒)", "問題文を表示_セッション経過(秒)", "回答送信_セッション経過(秒)", "回答した",
+        "問題表示中の巻き戻し回数", "巻き戻した合計(秒)", "最も前に戻った位置(秒)", "最初の巻き戻しまで(秒)",
+        "表示ボタン前の巻き戻し回数", "回答後#{QuestionRewindDetector::AFTER_ANSWER_WINDOW.to_i}秒以内の巻き戻し回数",
+        "正誤", "巻き戻しの内訳(from→to)"
+      ]
+
+      rows.each do |r|
+        csv << [
+          r[:session_id],
+          r[:user_email],
+          r[:question_id] || "不明",
+          r[:question_time],
+          r[:shown_at]&.round(1),
+          r[:revealed_at]&.round(1),
+          r[:answered_at]&.round(1),
+          r[:answered] ? "はい" : "いいえ",
+          r[:during_count],
+          r[:during_total_sec],
+          r[:during_earliest_to],
+          r[:first_rewind_delay],
+          r[:before_reveal_count],
+          r[:after_count],
+          r[:is_correct].nil? ? "" : (r[:is_correct] ? "正解" : "不正解"),
+          r[:rewinds].map { |rw| "#{rw[:from]}→#{rw[:to]}" }.join(" / ")
+        ]
+      end
+    end
+
+    send_data csv_data, filename: "question_rewinds_#{@video.id}_#{Time.current.strftime('%Y%m%d')}.csv", type: "text/csv; charset=utf-8"
+  end
+
   def export_questions
     require "csv"
 
@@ -2177,6 +2262,43 @@ class VideoManagementController < ApplicationController
   def check_management_permission
     unless current_user.can_manage_video?(@video)
       redirect_to root_path, alert: "この動画を管理する権限がありません。"
+    end
+  end
+
+  # 問題表示時の巻き戻しを全セッション分まとめて判定し、受講者名と正誤を付ける（読み取りのみ）
+  def question_rewind_rows
+    questions = @video.questions.order(:time_position).map { |q| { id: q.id, time_position: q.time_position.to_f } }
+    return [] if questions.empty?
+
+    sessions = @video.learning_sessions.includes(:user).order(:session_start_time).to_a
+    events_by_session = TimestampEvent
+      .where(learning_session_id: sessions.map(&:id), event_type: QuestionRewindDetector::RELEVANT_TYPES)
+      .select(:id, :learning_session_id, :event_type, :session_elapsed, :video_time, :additional_data)
+      .group_by(&:learning_session_id)
+
+    # 同じ問題に複数回答していれば最初の回答の正誤を使う
+    first_response = {}
+    UserResponse.where(question_id: questions.map { |q| q[:id] }).order(:created_at).each do |resp|
+      first_response[[ resp.user_id, resp.question_id ]] ||= resp
+    end
+
+    sessions.flat_map do |session|
+      events = events_by_session[session.id]
+      next [] if events.blank?
+
+      user = session.user
+      QuestionRewindDetector.detect(events, questions).map do |r|
+        resp = r[:question_id] && first_response[[ session.user_id, r[:question_id] ]]
+        qt = r[:question_time]
+        r.merge(
+          session_id: session.id,
+          user_id: session.user_id,
+          user_email: user&.email,
+          user_label: user ? (user.name.presence || user.email) : "不明",
+          question_label: qt ? "#{qt.to_i / 60}:#{(qt.to_i % 60).to_s.rjust(2, "0")}" : nil,
+          is_correct: resp ? resp.is_correct : nil
+        )
+      end
     end
   end
 
