@@ -5327,8 +5327,14 @@ function initializeVideoPlayer() {
         },
         body: payload
       })
-      .then(response => {
-        if (response.status === 422) {
+      .then(async response => {
+        // サーバーが「セッションが見つからない」と明示したときだけセッションを作り直す。
+        // それ以外のエラー（DBのロック、再起動中など）は同じセッションのまま次の保存で再送する。
+        let errorCode = null;
+        if (!response.ok) {
+          try { errorCode = (await response.clone().json()).error_code || null; } catch (e) {}
+        }
+        if (response.status === 404 && errorCode === 'session_not_found') {
           // セッションがDBに存在しない場合、localStorageをクリアして新規セッションで再保存
           const videoId = this.videoId;
           const sessionKey = `active_session_${videoId}`;
@@ -5356,6 +5362,9 @@ function initializeVideoPlayer() {
             },
             body: retryPayload
           }).then(r => r.json());
+        }
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}${errorCode ? ' (' + errorCode + ')' : ''}`);
         }
         return response.json();
       })
