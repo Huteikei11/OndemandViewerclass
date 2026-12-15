@@ -13,7 +13,8 @@
       <p id="gaze-calib-intro">
         どこを見ているかを判定するために、画面の<strong>中央・四隅・四辺</strong>に順番に表示される点を見てください。<br>
         続けて、中央の点を見たまま矢印の向きに顔を少しだけ向けて止めるステップ（4回）と、確認用の点が5つあります（全部で約45秒）。<br>
-        開始すると全画面になります。点を追うときは、頭はなるべく動かさず目で追ってください。
+        開始すると全画面になり、<strong>そのまま全画面で動画を見ます</strong>（画面に合わせて表示が広がります）。
+        点を追うときは、頭はなるべく動かさず目で追ってください。
         輪が縮んでいる間が測定中です。
       </p>
       <p class="gaze-calib-camera" id="gaze-calib-camera">カメラを準備しています…</p>
@@ -30,6 +31,11 @@
       <div class="gaze-calib-arrow" id="gaze-calib-arrow" style="display:none;"></div>
       <div class="gaze-calib-label" id="gaze-calib-label"></div>
     </div>
+  </div>
+  <!-- 視聴中に全画面の解除などで表示がキャリブレーション時と変わったときの案内 -->
+  <div class="gaze-display-banner" id="gaze-display-banner" style="display:none;">
+    <span id="gaze-display-banner-text"></span>
+    <button type="button" class="btn btn-sm btn-warning" id="gaze-display-banner-btn">全画面に戻す</button>
   </div>
 <% end %>
 <div class="video-player-container">
@@ -316,6 +322,8 @@
       <% end %>
       
       <video id="video-player" controls
+             <%# キャリブレーションを使う動画では、動画だけの全画面（問題パネルが隠れる）を出さない。ページ全体を全画面にする %>
+             <% if @video.gaze_calibration? %>controlsList="nofullscreen"<% end %>
              data-session-id="<%= @resume_session&.id %>"
              data-resume-time="<%= @resume_session&.last_video_time_value || 0 %>"
              data-can-resume="<%= @resume_session&.can_resume? || false %>"
@@ -380,6 +388,8 @@
           <a href="<%= url_for(@video.pdf_file) %>" target="_blank" class="btn btn-primary">講義資料を開く</a>
         <% end %>
         <%= link_to '戻る', root_path, class: "btn btn-secondary" %>
+        <!-- ページ全体を全画面にする（全画面のときはビューワが画面いっぱいに広がる） -->
+        <button type="button" class="btn btn-outline-light" id="page-fullscreen-btn">全画面</button>
         <% if @video.confusion_button? %>
           <!-- 「？」ボタン: わかりにくい箇所を講師に伝える（押した時点の再生位置を記録、コメントは任意） -->
           <span class="confusion-area" id="confusion-area">
@@ -1126,6 +1136,52 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
 
+  /* ページ全体の全画面表示（body.is-fullscreen）: ナビバーを隠し、ビューワを画面いっぱいに広げる。
+     通常表示はレイアウトの最大幅（Bootstrap の .container）に収まるので、全画面にすると左右が空いてしまうため */
+  body.is-fullscreen > header.navbar { display: none; }
+  body.is-fullscreen > main.container {
+    max-width: none;
+    width: 100%;
+    margin: 0 !important;
+    padding: 0;
+  }
+  body.is-fullscreen .video-player-container {
+    height: 100vh;
+    min-height: 0;
+  }
+  body.is-fullscreen .video-section { min-height: 0; }
+  body.is-fullscreen #video-player {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    width: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+  body.is-fullscreen .side-panel {
+    flex: 0 0 clamp(320px, 26vw, 620px);
+    max-width: none;
+  }
+
+  .gaze-display-banner {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2500;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 90vw;
+    padding: 10px 16px;
+    border-radius: 6px;
+    background: #fff3cd;
+    border: 1px solid #ffc107;
+    color: #664d03;
+    font-size: 15px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  }
+
   .gaze-calib-overlay {
     position: fixed;
     inset: 0;
@@ -1659,6 +1715,25 @@ if (RECORD_GAZE) {
 //   - まぶたの開き: 下を見るとまぶたが下がるので、上下の判定に使う（目の位置だけでは上下の差が小さい）
 //   - 頭の位置と距離: キャリブレーション時からのずれを、両目の間隔（約6.3cm）を物差しにして補正する
 // 作った式は検証用の4点で確かめてから使う。
+// ページ全体の全画面表示。全画面のあいだ body に is-fullscreen を付け、CSS でビューワを画面いっぱいに広げる
+(function() {
+  const btn = document.getElementById('page-fullscreen-btn');
+  function sync() {
+    const on = !!document.fullscreenElement;
+    document.body.classList.toggle('is-fullscreen', on);
+    if (btn) btn.textContent = on ? '全画面を終了' : '全画面';
+  }
+  document.addEventListener('fullscreenchange', sync);
+  sync();
+  if (btn) {
+    if (!document.documentElement.requestFullscreen) { btn.style.display = 'none'; return; }
+    btn.addEventListener('click', function() {
+      if (document.fullscreenElement) document.exitFullscreen().catch(function() {});
+      else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(function() {});
+    });
+  }
+})();
+
 const GAZE_CALIBRATION = <%= @video.gaze_calibration? ? 'true' : 'false' %>;
 const GAZE_RECALIBRATE_ON_QUESTION = <%= @video.gaze_recalibrate_on_question? ? 'true' : 'false' %>;
 if (GAZE_CALIBRATION) {
@@ -1721,6 +1796,10 @@ if (GAZE_CALIBRATION) {
     // 顔の向きの行は9点より弱く効かせる。実機の記録2回で確認用の点の平均のずれが 0.26 / 0.35 → 0.21 / 0.26 になった
     const HEAD_ROW_WEIGHT = 0.3;
     const QUICK_POINTS = 5;            // 簡易キャリブレーションで測る点（POINTS の先頭: 中央と四隅）
+    // 表示のずれの判定。推定位置 (u, v) はキャリブレーションしたときの表示領域（ふつうは全画面 = モニタ全体）が基準なので、
+    // 全画面の解除・ウィンドウの移動や大きさの変更があると、(u, v) と画面上の物（動画・問題パネル）の対応が崩れる
+    const DISPLAY_SETTLE_MS = 500;     // 全画面の切り替え中のちらつきを無視するため、この時間続いた状態だけを採用する
+    const VIEWPORT_TOLERANCE_PX = 4;   // 全画面でないとき、表示領域の大きさの差をこれまで許す
     const RECAL_PRIOR = 3.0;           // 簡易キャリブレーションで元の式からどれだけ離れにくくするか
 
     const LABELS = {
@@ -1776,6 +1855,9 @@ if (GAZE_CALIBRATION) {
     let running = false;
     let cameraTimer = null;
     let requireCamera = true;
+    let displayAligned = null;         // 確定した状態（true / false / null = 未確定）
+    let displayPending = null;
+    let displayPendingSince = 0;
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const tracker = () => window.concentrationTracker;
@@ -1962,7 +2044,7 @@ if (GAZE_CALIBRATION) {
     const regionFrame = { time: null };
     function updateRegion() {
       const t = tracker();
-      if (!model || !t || running) { currentRegion = null; currentPosture = null; currentPos = null; renderLive(); return; }
+      if (!model || !t || running) { currentRegion = null; currentPosture = null; currentPos = null; checkDisplay(); renderLive(); return; }
       if (!faceVisible(t)) {
         recent = [];
         currentRegion = 'no_face';
@@ -1994,6 +2076,7 @@ if (GAZE_CALIBRATION) {
         }
       }
       if (badge) badge.textContent = LABELS[currentRegion] || '-';
+      checkDisplay();
       renderLive();
     }
 
@@ -2067,7 +2150,7 @@ if (GAZE_CALIBRATION) {
         Object.keys(liveLabels).forEach(code => liveLabels[code].classList.toggle('is-active', code === currentRegion));
       }
       if (pointer) {
-        if (pointerOn && overlay.style.display !== 'block') placeDot(pointer);
+        if (pointerOn && overlay.style.display !== 'block' && isAligned()) placeDot(pointer);
         else pointer.style.display = 'none';
       }
     }
@@ -2221,12 +2304,94 @@ if (GAZE_CALIBRATION) {
     async function enterFullscreen() {
       if (document.fullscreenElement || !document.documentElement.requestFullscreen) return false;
       try {
-        await document.documentElement.requestFullscreen();
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
         await sleep(500); // 画面サイズが確定するまで待つ
         return true;
       } catch (e) {
-        return false; // 全画面にできなくてもブラウザの表示領域で続行する
+        return false; // 全画面にできなくてもブラウザの表示領域で続行する（結果画面で案内し、display.fullscreen = false で記録）
       }
+    }
+
+    // ---- 表示の状態（全画面か、表示領域の大きさと位置） ----
+    // キャリブレーションのときの状態を model.display に保存し、視聴中に同じ状態かを確かめる
+    function displayState() {
+      return {
+        fullscreen: !!document.fullscreenElement,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+        screen: { w: window.screen.width, h: window.screen.height },
+        windowPos: { x: window.screenX, y: window.screenY },
+        dpr: window.devicePixelRatio || 1
+      };
+    }
+
+    // 今の表示がキャリブレーションのときと同じなら null、違えば理由を返す
+    function displayMismatch() {
+      if (!model || !model.display) return null;
+      const d = model.display, now = displayState();
+      // モニタが変わった（縦横比で比べる。ブラウザによってはズームで screen の値が変わるため）
+      const aspect = s => s.w / s.h;
+      if (Math.abs(aspect(now.screen) / aspect(d.screen) - 1) > 0.01) return 'screen_changed';
+      if (d.fullscreen) {
+        // 全画面なら表示領域 = モニタ全体なので、ズームしても (u, v) と画面上の位置の対応は変わらない
+        return now.fullscreen ? null : 'fullscreen_exit';
+      }
+      // 全画面にできなかったとき: ブラウザの表示領域が基準。大きさ・位置・ズームが同じなら対応は保たれる
+      if (Math.abs(now.dpr - d.dpr) > 0.01) return 'zoom_changed';
+      if (Math.abs(now.viewport.w - d.viewport.w) > VIEWPORT_TOLERANCE_PX ||
+          Math.abs(now.viewport.h - d.viewport.h) > VIEWPORT_TOLERANCE_PX) return 'window_resized';
+      if (now.windowPos.x !== d.windowPos.x || now.windowPos.y !== d.windowPos.y) return 'window_moved';
+      return null;
+    }
+
+    const MISMATCH_LABELS = {
+      fullscreen_exit: '全画面表示が解除されました',
+      screen_changed: '表示しているモニタが変わりました',
+      zoom_changed: 'ブラウザの表示倍率が変わりました',
+      window_resized: 'ウィンドウの大きさが変わりました',
+      window_moved: 'ウィンドウの位置が変わりました'
+    };
+
+    const banner = document.getElementById('gaze-display-banner');
+    const bannerText = document.getElementById('gaze-display-banner-text');
+    const bannerBtn = document.getElementById('gaze-display-banner-btn');
+
+    function updateBanner(reason) {
+      if (!banner) return;
+      if (!reason || overlay.style.display === 'block') { banner.style.display = 'none'; return; }
+      const needFullscreen = model && model.display && model.display.fullscreen;
+      bannerText.textContent = (MISMATCH_LABELS[reason] || '表示が変わりました') + '。' +
+        (needFullscreen && reason === 'fullscreen_exit'
+          ? 'どこを見ているかを正しく判定するため、全画面に戻してください。'
+          : 'どこを見ているかを正しく判定するため、キャリブレーションをやり直してください。');
+      bannerBtn.textContent = needFullscreen && reason === 'fullscreen_exit' ? '全画面に戻す' : 'キャリブレーションし直す';
+      bannerBtn.onclick = needFullscreen && reason === 'fullscreen_exit'
+        ? function() { document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(function() { openOverlay(); }); }
+        : openOverlay;
+      banner.style.display = 'flex';
+    }
+
+    // updateRegion から 100ms ごとに呼ぶ。状態が DISPLAY_SETTLE_MS 続いたら確定し、変わったときだけ記録する
+    function checkDisplay() {
+      if (!model || running) { updateBanner(null); return; }
+      const reason = displayMismatch();
+      const aligned = !reason;
+      if (aligned !== displayPending) { displayPending = aligned; displayPendingSince = Date.now(); }
+      if (displayPending !== displayAligned && Date.now() - displayPendingSince >= DISPLAY_SETTLE_MS) {
+        const first = displayAligned === null;
+        displayAligned = displayPending;
+        // 最初の確定は、ずれていたときだけ記録する（ページを読み直して全画面でなくなったときなど）
+        if (tracker() && !(first && displayAligned)) {
+          tracker().addTimestamp('gaze_display_change',
+            displayAligned ? '表示がキャリブレーション時の状態に戻った' : '表示がキャリブレーション時と変わった（' + (MISMATCH_LABELS[reason] || reason) + '）',
+            { aligned: displayAligned, reason: reason, display: displayState(), calibrated: model.display });
+        }
+      }
+      updateBanner(displayAligned === false ? (reason || 'fullscreen_exit') : null);
+    }
+
+    function isAligned() {
+      if (!model) return false;
+      return !displayMismatch();
     }
 
     function showPanel(html, primary, secondary, needCamera, withLive) {
@@ -2247,8 +2412,16 @@ if (GAZE_CALIBRATION) {
       if (running) return;
       running = true;
       panel.style.display = 'none';
-      const enteredFullscreen = await enterFullscreen();
-      const viewport = { w: window.innerWidth, h: window.innerHeight };
+      await enterFullscreen();
+      const display = displayState();
+      const viewport = display.viewport;
+      // 測定中に全画面が解除されたり、ウィンドウが変わったりしたら、その測定は使えない
+      const displayBroken = () => {
+        const now = displayState();
+        return now.fullscreen !== display.fullscreen ||
+               Math.abs(now.viewport.w - viewport.w) > VIEWPORT_TOLERANCE_PX ||
+               Math.abs(now.viewport.h - viewport.h) > VIEWPORT_TOLERANCE_PX;
+      };
       const blinkBaseline = [];
 
       const measured = [];
@@ -2317,12 +2490,16 @@ if (GAZE_CALIBRATION) {
       }
 
       setProgress('');
-      if (enteredFullscreen && document.fullscreenElement) {
-        try { await document.exitFullscreen(); } catch (e) {}
-      }
+      // 全画面は解除しない。キャリブレーションと同じ表示（全画面）のまま動画を見てもらう
       running = false;
 
       const retry = { label: 'もう一度', action: runCalibration };
+      if (displayBroken()) {
+        showPanel('測定の途中で全画面表示が解除されたか、ウィンドウの大きさが変わったため、結果を使えませんでした。<br>' +
+                  '測定が終わるまで全画面のままにして、もう一度お試しください。',
+                  retry, { label: 'スキップ', action: closeOverlay }, true);
+        return;
+      }
       if (failed) {
         showPanel('「' + failed.label + '」を見ているときに顔を検出できませんでした。<br>カメラに顔が映っているか確認して、もう一度お試しください。',
                   retry, { label: 'スキップ', action: closeOverlay }, true);
@@ -2340,9 +2517,12 @@ if (GAZE_CALIBRATION) {
       built.quality = (hits === validation.length && meanError <= GOOD_ERROR) ? 'good'
                     : (hits >= validation.length - 1 ? 'fair' : 'poor');
 
+      built.display = display;
       model = built;
       recent = [];
-      const record = { time: Date.now(), model: model, viewport: viewport, points: measured, validation: validation,
+      displayAligned = null;
+      displayPending = null;
+      const record = { time: Date.now(), model: model, viewport: viewport, display: display, points: measured, validation: validation,
                        remeasured: remeasured,
                        headPoses: headPoses };
       try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record)); } catch (e) {}
@@ -2358,7 +2538,11 @@ if (GAZE_CALIBRATION) {
       const summary = '確認用の' + validation.length + '点のうち <strong>' + hits + '点</strong> で見ている領域を正しく判定できました' +
                       '（平均のずれ: 画面サイズの約' + Math.round(meanError / 2 * 100) + '%）。' +
                       (headSkipped.length ? '<br><small>顔を' + headSkipped.join('・') + 'に向けるステップで顔の動きが小さかったため、' +
-                        'その分は使っていません。顔をその向きに向けたまま見ると判定がずれることがあります。</small>' : '');
+                        'その分は使っていません。顔をその向きに向けたまま見ると判定がずれることがあります。</small>' : '') +
+                      (display.fullscreen
+                        ? '<br><small>このまま全画面で動画を見てください。全画面を解除すると、どこを見ているかを判定できなくなります。</small>'
+                        : '<br><small>全画面にできなかったため、今のブラウザの表示領域を基準にしました。' +
+                          'ウィンドウを動かしたり、大きさや表示倍率を変えたりしないでください。</small>');
       if (model.quality === 'good') {
         showPanel('キャリブレーションが完了しました。<br>' + summary,
                   { label: '動画へ進む', action: closeOverlay }, { label: 'やり直す', action: runCalibration }, false, true);
@@ -2375,6 +2559,8 @@ if (GAZE_CALIBRATION) {
       let enteredAt = null;
       const timer = setInterval(function() {
         if (!model || !currentPos || !document.body.contains(el)) { enteredAt = null; return; }
+        // 表示がキャリブレーション時と違うと、推定位置とパネルの位置を比べられない
+        if (!isAligned()) { enteredAt = null; return; }
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height) return;
         const w = window.innerWidth, h = window.innerHeight;
@@ -2417,8 +2603,9 @@ if (GAZE_CALIBRATION) {
       running = true;
       panel.style.display = 'none';
       const before = { posture: recentPostureShift(), model: model };
-      const enteredFullscreen = await enterFullscreen();
-      const viewport = { w: window.innerWidth, h: window.innerHeight };
+      await enterFullscreen();
+      const display = displayState();
+      const viewport = display.viewport;
       const blinkBaseline = [];
       const measured = [];
       let failed = null;
@@ -2430,9 +2617,7 @@ if (GAZE_CALIBRATION) {
         measured.push(m);
       }
       setProgress('');
-      if (enteredFullscreen && document.fullscreenElement) {
-        try { await document.exitFullscreen(); } catch (e) {}
-      }
+      // 全画面は解除しない（通常のキャリブレーションと同じ）
       running = false;
 
       if (failed) {
@@ -2453,9 +2638,12 @@ if (GAZE_CALIBRATION) {
           roll: median(measured.map(p => p.f.roll))
         };
         next.halfScreenCm = { w: viewport.w / 2 / CSS_PX_PER_CM, h: viewport.h / 2 / CSS_PX_PER_CM };
+        next.display = display;
         next.recalibrations = (model.recalibrations || 0) + 1;
         model = next;
         recent = [];
+        displayAligned = null;
+        displayPending = null;
         postureHistory = [];
         try {
           const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
@@ -2465,7 +2653,7 @@ if (GAZE_CALIBRATION) {
           tracker().addTimestamp('gaze_recalibration', '視線の再キャリブレーション（姿勢のずれ ' +
             (before.posture != null ? before.posture.toFixed(2) : '-') + '）', {
             recalibration: { time: Date.now(), postureShiftBefore: before.posture, refBefore: before.model.ref,
-                             model: model, points: measured, viewport: viewport }
+                             model: model, points: measured, viewport: viewport, display: display }
           });
         }
       }
@@ -2530,7 +2718,8 @@ if (GAZE_CALIBRATION) {
     // 同じタブで最近キャリブレーション済みなら使い回す
     try {
       const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
-      if (saved && saved.model && saved.model.version === MODEL_VERSION &&
+      // display（キャリブレーション時の表示の状態）がない古い保存結果は、どの表示が基準か分からないので使わない
+      if (saved && saved.model && saved.model.version === MODEL_VERSION && saved.model.display &&
           Date.now() - saved.time < STORAGE_MAX_AGE_MS) model = saved.model;
     } catch (e) {}
     setStatus();
@@ -2544,6 +2733,9 @@ if (GAZE_CALIBRATION) {
       watchElement: watchElement,
       label: function(code) { return LABELS[code] || null; },
       isCalibrated: function() { return !!model; },
+      // 表示がキャリブレーション時と同じ（推定位置と画面上の物の対応が保たれている）か
+      isAligned: isAligned,
+      display: function() { return model ? model.display : null; },
       isBusy: function() { return overlay.style.display === 'block'; },
       maybeRecalibrate: maybeRecalibrate
     };
@@ -3712,9 +3904,11 @@ function initializeVideoPlayer() {
       }
       
       // キャリブレーション済みで、顔が見えているサンプルの半分以上に画面上の位置があれば、そちらで計算する
+      // ただし、全画面の解除などで表示がキャリブレーション時と変わっているときは、推定位置と画面の対応が崩れているので従来の計算にする
       const screenData = validData.filter(d => d.screen);
-      if (window.gazeRegion && window.gazeRegion.isCalibrated && window.gazeRegion.isCalibrated() &&
-          screenData.length >= validData.length * 0.5) {
+      const gazeCalibrated = !!(window.gazeRegion && window.gazeRegion.isCalibrated && window.gazeRegion.isCalibrated());
+      const displayAligned = !gazeCalibrated || !window.gazeRegion.isAligned || window.gazeRegion.isAligned();
+      if (gazeCalibrated && displayAligned && screenData.length >= validData.length * 0.5) {
         return this.determineConcentrationLevelCalibrated(screenData, faceDetectionRate);
       }
 
@@ -3780,6 +3974,8 @@ function initializeVideoPlayer() {
         detail: `視線: ${direction} (距離: ${gazeDistance.toFixed(1)}) | 頭: ${headAngle} | 顔検出: ${(faceDetectionRate * 100).toFixed(0)}%`,
         calculation: {
           method: 'raw',
+          // キャリブレーション済みだが表示がずれていたため従来の計算にしたとき true（未キャリブレーションでは付けない）
+          ...(gazeCalibrated && !displayAligned ? { displayMisaligned: true } : {}),
           gazeDistance: gazeDistance,
           baseScore: baseScore,
           headAngle: avgHeadPoseY,
@@ -7138,7 +7334,8 @@ function initializeVideoPlayer() {
         questionPanelLooked = null;
         return;
       }
-      questionPanelLooked = false;
+      // 表示がキャリブレーション時と違う（全画面の解除など）ときは「見たか分からない」として null から始める
+      questionPanelLooked = (region.isAligned && !region.isAligned()) ? null : false;
       stopQuestionGazeWatch = region.watchElement(questionDisplay, function(info) {
         questionPanelLooked = true;
         stopQuestionGazeWatch = null;
