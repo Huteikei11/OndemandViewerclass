@@ -746,21 +746,24 @@ class VideoManagementController < ApplicationController
         end
       end
 
-      # 効率的なバッチ処理で重複チェック
-      existing_timestamps = learning_session.timestamp_events.pluck(:timestamp).map(&:to_f)
+      # 重複チェック（ミリ秒 + イベント種別。秒単位で比べると同じ秒の別イベントが捨てられていた）
+      index = SessionEventKeys.build_index(learning_session.timestamp_events.pluck(:timestamp, :event_type))
 
       # 新しいイベントのみをフィルタリング
-      new_events = timestamp_log.select do |event|
-        event_time = Time.at(event["timestamp"] / 1000).to_f
-        !existing_timestamps.include?(event_time)
+      new_events = timestamp_log.filter_map do |event|
+        ms = SessionEventKeys.ms_from_client(event["timestamp"])
+        next if ms.nil?
+        next if SessionEventKeys.duplicate?(index, ms, event["eventType"])
+        SessionEventKeys.remember(index, ms, event["eventType"])
+        [ ms, event ]
       end
 
       # バッチインサートで一括保存
       if new_events.any?
-        events_to_insert = new_events.map do |event|
+        events_to_insert = new_events.map do |ms, event|
           {
             learning_session_id: learning_session.id,
-            timestamp: Time.at(event["timestamp"] / 1000),
+            timestamp: SessionEventKeys.time_from_ms(ms),
             session_elapsed: event["sessionElapsed"],
             video_time: event["videoTime"],
             event_type: event["eventType"],
@@ -780,9 +783,17 @@ class VideoManagementController < ApplicationController
       end
 
       render json: { success: true, session_id: learning_session.id }
+    rescue ActiveRecord::RecordNotFound => e
+      # ブラウザはこのコードのときだけセッションを作り直す
+      Rails.logger.warn "セッション保存: セッションが見つかりません (session_id=#{params[:session_id]}): #{e.message}"
+      render json: { success: false, error_code: "session_not_found", error: e.message }, status: :not_found
+    rescue JSON::ParserError, TypeError, NoMethodError => e
+      Rails.logger.error "セッション保存: 受信データが不正です: #{e.class}: #{e.message}"
+      render json: { success: false, error_code: "invalid_data", error: e.message }, status: :bad_request
     rescue => e
-      Rails.logger.error "セッションデータ保存エラー: #{e.message}"
-      render json: { success: false, error: e.message }, status: 422
+      # 一時的なエラー（DBのロックなど）。ブラウザは同じセッションのまま次の保存で再送する
+      Rails.logger.error "セッションデータ保存エラー: #{e.class}: #{e.message}"
+      render json: { success: false, error_code: "server_error", error: e.message }, status: :internal_server_error
     end
   end
 
@@ -2158,8 +2169,8 @@ class VideoManagementController < ApplicationController
     end
   end
 
-  # timestamp_events.timestamp は秒単位に切り捨てて保存されているので、
-  # その前後の視線サンプルから session_elapsed が最も近いものの時刻をイベント時刻とする
+  # timestamp_events.timestamp は以前の行では秒単位に切り捨てて保存されているので、
+  # その前後の視線サンプルから session_elapsed が最も近いものの時刻をイベント時刻とする（新しい行はミリ秒まで入っている）
   def gaze_time_of_event(event, rows)
     second_ms = (event.timestamp.to_f * 1000).to_i
     nearby = rows.select { |t, se, *| se && (t - second_ms).abs <= 2000 }
