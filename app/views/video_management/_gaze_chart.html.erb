@@ -247,6 +247,8 @@
           },
           y: {
             reverse: true, min: -0.5, max: REGION_ORDER.length - 0.5,
+            // min/max が -0.5 始まりなので、そのままだと目盛りが 0.5 ずれて領域名が出ない。目盛りを各領域の位置に置く
+            afterBuildTicks: function(axis) { axis.ticks = REGION_ORDER.map(function(_, i) { return { value: i }; }); },
             grid: { color: COLORS.grid },
             ticks: { color: COLORS.text, stepSize: 1, autoSkip: false,
                      callback: function(v) { return Number.isInteger(v) ? regions[REGION_ORDER[v]] : ''; } }
