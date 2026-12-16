@@ -43,7 +43,8 @@
       </div>
     </header>
 
-    <main class="container mt-4">
+    <%# ページごとに main のクラスを変えられる（動画プレイヤーは画面幅いっぱいに広げるため、固定幅の container を外す） %>
+    <main class="<%= content_for?(:main_class) ? yield(:main_class) : "container mt-4" %>">
       <% if notice %>
         <div class="alert alert-success alert-dismissible fade show">
           <%= notice %>

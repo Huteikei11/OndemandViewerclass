@@ -1,6 +1,8 @@
 <%# 本ページのスクリプトはトップレベル宣言と問題データを含み、Turbo の画面遷移では再実行できない。
     （2回目の訪問で「already been declared」となり、前の動画の問題データのまま動いてしまう）
     そのため、プレイヤーへの遷移は常にページ全体を読み直す。 %>
+<%# 動画プレイヤーは固定幅（最大1320px）の枠に入れず、画面の幅いっぱいに広げる %>
+<% content_for :main_class, "player-main" %>
 <% content_for :head do %>
   <meta name="turbo-visit-control" content="reload">
   <meta name="turbo-cache-control" content="no-cache">
@@ -508,17 +510,31 @@
     background-color: #f8f9fa;
   }
   
+  /* 動画プレイヤーは画面の大きさに合わせて広げる。
+     --player-top はプレイヤーの上端の位置（ナビバーの高さなど）で、JS で画面の大きさが変わるたびに入れ直す。
+     プレイヤー全体をウィンドウの残りの高さに合わせ、動画はその中で縦横比を保ったまま最大の大きさにする */
+  .player-main {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
   .video-player-container {
     display: flex;
-    min-height: 100vh;
+    height: calc(100vh - var(--player-top, 56px));
+    min-height: 480px;
     background-color: #000;
   }
   
   .video-section {
-    flex: 3;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     position: relative;
   }
   
@@ -1014,8 +1030,12 @@
   }
   
   #video-player {
+    flex: 1 1 0;
     width: 100%;
-    max-height: calc(100vh - 100px);
+    min-height: 240px;
+    max-height: none;
+    object-fit: contain;
+    background: #000;
   }
   
   .video-info {
@@ -1079,13 +1099,36 @@
   }
 
   .side-panel {
-    flex: 2;
+    /* 問題・メモ欄は画面幅の 26%（320〜620px）。残りを動画に使う */
+    flex: 0 0 clamp(320px, 26vw, 620px);
+    min-width: 0;
     display: flex;
     flex-direction: column;
     background-color: #f8f9fa;
     border-left: 1px solid #dee2e6;
     overflow: hidden;
-    max-width: 450px;
+  }
+
+  /* 狭い画面（スマートフォン・小さいウィンドウ）では、動画の下に問題・メモ欄を並べる */
+  @media (max-width: 900px) {
+    .video-player-container {
+      flex-direction: column;
+      height: auto;
+      min-height: 0;
+    }
+    .video-section { overflow: visible; }
+    #video-player {
+      flex: 0 0 auto;
+      height: auto;
+      min-height: 0;
+      max-height: 60vh;
+    }
+    .side-panel {
+      flex: 0 0 auto;
+      border-left: none;
+      border-top: 1px solid #dee2e6;
+    }
+    .question-section, .notes-section { min-height: 260px; }
   }
   
   .question-section {
@@ -1138,30 +1181,9 @@
 
   /* ページ全体の全画面表示（body.is-fullscreen）: ナビバーを隠し、ビューワを画面いっぱいに広げる。
      通常表示はレイアウトの最大幅（Bootstrap の .container）に収まるので、全画面にすると左右が空いてしまうため */
+  /* 全画面のときはナビバーも隠して、画面の高さいっぱいを使う（--player-top は JS で 0 になる） */
   body.is-fullscreen > header.navbar { display: none; }
-  body.is-fullscreen > main.container {
-    max-width: none;
-    width: 100%;
-    margin: 0 !important;
-    padding: 0;
-  }
-  body.is-fullscreen .video-player-container {
-    height: 100vh;
-    min-height: 0;
-  }
-  body.is-fullscreen .video-section { min-height: 0; }
-  body.is-fullscreen #video-player {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-    width: 100%;
-    object-fit: contain;
-    background: #000;
-  }
-  body.is-fullscreen .side-panel {
-    flex: 0 0 clamp(320px, 26vw, 620px);
-    max-width: none;
-  }
+  body.is-fullscreen .video-player-container { min-height: 0; }
 
   .gaze-display-banner {
     position: fixed;
@@ -1718,12 +1740,23 @@ if (RECORD_GAZE) {
 // ページ全体の全画面表示。全画面のあいだ body に is-fullscreen を付け、CSS でビューワを画面いっぱいに広げる
 (function() {
   const btn = document.getElementById('page-fullscreen-btn');
+  // プレイヤーの上端の位置（ナビバー・お知らせの高さ）を CSS 変数に入れ、プレイヤーをウィンドウの残りの高さに合わせる
+  function fitPlayer() {
+    const box = document.querySelector('.video-player-container');
+    if (!box) return;
+    const top = Math.max(0, Math.round(box.getBoundingClientRect().top + window.scrollY));
+    document.documentElement.style.setProperty('--player-top', top + 'px');
+  }
   function sync() {
     const on = !!document.fullscreenElement;
     document.body.classList.toggle('is-fullscreen', on);
     if (btn) btn.textContent = on ? '全画面を終了' : '全画面';
+    fitPlayer();
   }
   document.addEventListener('fullscreenchange', sync);
+  window.addEventListener('resize', fitPlayer);
+  // お知らせ（ログイン後のメッセージなど）を閉じたときも位置が変わる
+  document.addEventListener('closed.bs.alert', fitPlayer);
   sync();
   if (btn) {
     if (!document.documentElement.requestFullscreen) { btn.style.display = 'none'; return; }
