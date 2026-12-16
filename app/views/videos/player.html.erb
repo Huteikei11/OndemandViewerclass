@@ -1032,7 +1032,8 @@
   #video-player {
     flex: 1 1 0;
     width: 100%;
-    min-height: 240px;
+    /* 高さの低いウィンドウでも動画は 360px 以上を保つ（下のボタン列はスクロールで見る） */
+    min-height: 360px;
     max-height: none;
     object-fit: contain;
     background: #000;
