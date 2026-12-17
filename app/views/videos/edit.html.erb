@@ -108,6 +108,20 @@
               </small>
             </div>
 
+            <%# 追加機能（キャリブレーション以降）: 先頭の「まとめてオン」で下のチェックボックスを一度に切り替える。保存は通常どおり「保存」ボタンで行う %>
+            <div class="addon-options" id="addon-options">
+            <div class="form-group addon-master">
+              <div class="form-check">
+                <input type="checkbox" class="form-check-input" id="addon-master-toggle" aria-describedby="addon-master-help">
+                <label for="addon-master-toggle" class="form-check-label"><strong>追加機能をまとめてオン</strong></label>
+              </div>
+              <small class="form-text text-muted" id="addon-master-help">
+                下の追加機能（視線キャリブレーション〜視線データの記録）のチェックを一度にすべてオン、もう一度押すとすべてオフにします。
+                個別のチェックはこのあとも自由に変えられます。一部だけオンのときは「−」表示になります。「保存」を押すまでは反映されません。
+                <span id="addon-master-count"></span>
+              </small>
+            </div>
+
             <div class="form-group">
               <div class="form-check">
                 <%= form.check_box :gaze_calibration, class: "form-check-input" %>
@@ -181,6 +195,8 @@
                 データは分析画面から CSV でダウンロードできます。
               </small>
             </div>
+
+            </div><%# /.addon-options %>
 
             <div class="form-actions">
               <%= form.submit "保存", class: "btn btn-primary" %>
@@ -942,11 +958,25 @@
   .question-actions form {
     display: inline;
   }
+
+  /* 追加機能のまとまり（「まとめてオン」とその対象） */
+  .addon-options {
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    padding: 12px 14px 4px;
+    margin-bottom: 16px;
+    background: #fafbfc;
+  }
+  .addon-options .addon-master {
+    border-bottom: 1px dashed #d0d7de;
+    padding-bottom: 10px;
+  }
 </style>
 
 <script>
 function initializeVideoEditor() {
   console.log('動画エディタ初期化開始');
+  setupAddonMasterToggle();
   
   // Video player time tracking
   const videoPlayer = document.getElementById('video-player');
@@ -1707,6 +1737,41 @@ function initializeVideoEditor() {
       }
     });
   }
+}
+
+// 「追加機能をまとめてオン」: #addon-options 内のチェックボックスを一括で切り替える
+// initializeVideoEditor は複数回呼ばれることがあるので、同じ要素には一度だけ設定する
+function setupAddonMasterToggle() {
+  const box = document.getElementById('addon-options');
+  const master = document.getElementById('addon-master-toggle');
+  if (!box || !master || master.dataset.addonReady === '1') return;
+  master.dataset.addonReady = '1';
+
+  const options = () => Array.from(box.querySelectorAll('input[type="checkbox"]')).filter(cb => cb !== master);
+  const countEl = document.getElementById('addon-master-count');
+
+  function syncMaster() {
+    const list = options();
+    const on = list.filter(cb => cb.checked).length;
+    master.checked = list.length > 0 && on === list.length;
+    master.indeterminate = on > 0 && on < list.length;
+    if (countEl) countEl.textContent = `（いまオン: ${on} / ${list.length}）`;
+  }
+
+  master.addEventListener('change', function() {
+    const turnOn = master.checked;
+    options().forEach(cb => {
+      if (cb.checked !== turnOn) {
+        cb.checked = turnOn;
+        cb.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    syncMaster();
+  });
+  box.addEventListener('change', function(e) {
+    if (e.target !== master) syncMaster();
+  });
+  syncMaster();
 }
 
 // DOMContentLoadedとturbo:loadの両方で初期化
