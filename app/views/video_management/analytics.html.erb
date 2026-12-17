@@ -1039,8 +1039,15 @@
                 <% end %>
 
                 <div class="mb-4">
-                  <h6 class="mb-1">動画位置別「？」の回数（30秒ごと）</h6>
-                  <p class="text-muted small mb-2">棒が高いところほど、わかりにくいと感じた受講者が多い箇所です。</p>
+                  <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                    <h6 class="mb-0">動画位置別「？」の回数</h6>
+                    <select id="confusion-bin-size" class="form-select form-select-sm" style="width:auto;" aria-label="区間の幅">
+                      <option value="10">10秒ごと</option>
+                      <option value="30" selected>30秒ごと</option>
+                      <option value="60">1分ごと</option>
+                    </select>
+                  </div>
+                  <p class="text-muted small mb-2">棒が高いところほど、わかりにくいと感じた受講者が多い箇所です。押されなかった区間も0として並べています。</p>
                   <div style="position: relative; height: 280px;">
                     <canvas id="confusionChart"></canvas>
                   </div>
@@ -1081,14 +1088,57 @@
                   </div>
                 </div>
 
+                <% ex = @confusion_data[:exclusion] %>
+                <div class="card border-warning mb-3">
+                  <div class="card-body py-2 small">
+                    <h6 class="mb-1">集中度の計算から外した範囲</h6>
+                    <p class="mb-1">
+                      ボタンを押すとき、視線がボタンや手元へ動いて集中度が下がって見えるため、
+                      押す <strong><%= ex[:before_sec].to_i %>秒前</strong>から押した <strong><%= ex[:after_sec].to_i %>秒後</strong>まで
+                      （コメントを書いたときは最後に入力した <strong><%= ex[:after_comment_sec].to_i %>秒後</strong>まで、最長 <%= ex[:max_comment_sec].to_i %>秒）を、
+                      集中度の推移グラフ・セッション詳細・イベントCSVの5秒ごとのスコアから外しています。
+                      記録そのものは消していません。
+                    </p>
+                    <% if ex[:total_scores] > 0 %>
+                      <p class="mb-0">
+                        「？」を押した <strong><%= ex[:sessions] %></strong> セッションで、5秒ごとのスコア
+                        <strong><%= ex[:total_scores] %></strong> 点のうち <strong><%= ex[:excluded_scores] %></strong> 点を外しました
+                        （外した時間の合計 <%= ex[:excluded_seconds] %> 秒）。
+                        平均は 外す前 <strong><%= ex[:average_all] %></strong> 点 → 外した後 <strong><%= ex[:average_kept] || "—" %></strong> 点です。
+                      </p>
+                    <% else %>
+                      <p class="mb-0 text-muted">「？」を押したセッションに5秒ごとのスコアがまだありません。</p>
+                    <% end %>
+                  </div>
+                </div>
+
                 <script>
                   (function() {
-                    var confusionBuckets = <%= raw @confusion_data[:buckets].map { |b| b.slice(:label, :count, :learners) }.to_json %>;
+                    var confusionMarks = <%= raw @confusion_data[:mark_times].to_json %>;
+                    var confusionVideoLength = <%= @confusion_data[:video_length].to_i %>;
+                    function fmtTime(sec) { return Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0'); }
+                    // 区間の幅を変えて数え直す（押されなかった区間も0で並べる）
+                    function makeBuckets(size) {
+                      var maxT = confusionVideoLength;
+                      confusionMarks.forEach(function(m) { if (m[0] > maxT) maxT = m[0]; });
+                      var n = Math.max(1, Math.ceil(maxT / size));
+                      var rows = [];
+                      for (var i = 0; i < n; i++) rows.push({ label: fmtTime(i * size), range: fmtTime(i * size) + '〜' + fmtTime((i + 1) * size), count: 0, sessions: {} });
+                      confusionMarks.forEach(function(m) {
+                        var i = Math.min(n - 1, Math.floor(m[0] / size));
+                        rows[i].count += 1;
+                        rows[i].sessions[m[1]] = true;
+                      });
+                      return rows.map(function(r) { return { label: r.label, range: r.range, count: r.count, learners: Object.keys(r.sessions).length }; });
+                    }
+                    var confusionBuckets = [];
                     var confusionChartInstance = null;
-                    document.getElementById('confusion-tab')?.addEventListener('shown.bs.tab', function() {
+                    function drawConfusionChart() {
                       if (confusionChartInstance) { confusionChartInstance.destroy(); confusionChartInstance = null; }
                       var canvas = document.getElementById('confusionChart');
                       if (!canvas) return;
+                      var sizeSel = document.getElementById('confusion-bin-size');
+                      confusionBuckets = confusionMarks.length ? makeBuckets(parseInt(sizeSel ? sizeSel.value : '30', 10)) : [];
                       if (confusionBuckets.length === 0) {
                         canvas.parentElement.innerHTML = '<p class="text-muted text-center py-4">「？」のデータがありません</p>';
                         return;
@@ -1114,7 +1164,7 @@
                               callbacks: {
                                 label: function(ctx) {
                                   var d = confusionBuckets[ctx.dataIndex];
-                                  return ['回数: ' + d.count + '回', 'セッション数: ' + d.learners];
+                                  return [d.range, '回数: ' + d.count + '回', 'セッション数: ' + d.learners];
                                 }
                               }
                             }
@@ -1125,7 +1175,9 @@
                           }
                         }
                       });
-                    });
+                    }
+                    document.getElementById('confusion-tab')?.addEventListener('shown.bs.tab', drawConfusionChart);
+                    document.getElementById('confusion-bin-size')?.addEventListener('change', drawConfusionChart);
                   })();
                 </script>
               </div>
