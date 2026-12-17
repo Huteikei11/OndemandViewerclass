@@ -194,7 +194,7 @@ gaze_samples.gaze_region と姿勢のずれ（posture_shift ほか）を200msご
 - ずれている間は、画面上部に案内を出す。全画面の解除なら「全画面に戻す」ボタン、それ以外は「キャリブレーションし直す」ボタン。
 - ずれている間は、**集中度を従来の計算に戻し**（`calculation.method = 'raw'`, `displayMisaligned = true`）、問題パネルを見たかの判定と視聴中ポインタを止める。
   `gaze_samples` の `gaze_region`, `screen_x/y` などは記録を続ける（キャリブレーション時の表示＝ふつうはモニタ全体の上での位置）。解析では `gaze_display_change` の時刻で区切って除ける。
-- 動画プレイヤーの全画面ボタン（動画だけの全画面。問題パネルが隠れる）は、キャリブレーションを使う動画では出さない（`controlsList="nofullscreen"`）。
+- 動画プレイヤーの全画面ボタン（動画だけの全画面。問題パネルが隠れる）は、キャリブレーションを使う動画と「動画だけの画面」（`question_popup`）の動画では出さない（`controlsList="nofullscreen"`）。
 - `window.gazeRegion.isAligned()` で今ずれていないか、`window.gazeRegion.display()` でキャリブレーション時の状態を取得できる。
 
 ### 画面の大きさに合わせたレイアウト
@@ -245,7 +245,7 @@ gaze_samples.gaze_region と姿勢のずれ（posture_shift ほか）を200msご
 - 従来の計算にあった「顔の上下の向き（40〜45°）の減点」はしない。顔の向きは位置の推定に含まれているため
 - `concentration_5sec` イベントの `calculation.method` に `calibrated` / `raw` を記録する
 
-「画面の中」には動画だけでなく、問題パネル・メモ欄も含まれる（学習に関係する画面を見ていれば集中とみなす）。
+「画面の中」には動画だけでなく、問題パネル・メモ欄も含まれる（学習に関係する画面を見ていれば集中とみなす）「動画だけの画面」の動画では、右側の問題・メモ欄はなく、問題は出題中だけ画面中央に重ねて出る。
 
 ### 視線データの記録
 従来の値（`gaze_x`, `gaze_y`, `velocity_x`, `velocity_y`: キャリブレーションしていない目の位置）はそのまま残し、
@@ -277,6 +277,9 @@ gaze_samples.gaze_region と姿勢のずれ（posture_shift ほか）を200msご
 問題が表示されたら（「問題を表示」ボタン方式ではボタン押下後）、推定位置が問題パネル（`#question-display`）の範囲を
 `PANEL_MARGIN = 0.1` だけ広げた範囲に `PANEL_DWELL_MS = 300` 続けて入った時点で `question_gaze` イベント「問題パネルを見た（○秒後）」を記録する。
 追加データ: `questionId`, `timeFromDisplayMs/S`（表示から見始めるまで）, `panel`（判定に使った範囲）, `position`。
+パネルの範囲は判定のたびに `getBoundingClientRect()` で測るので、動画の設定「動画だけの画面にし、問題は出題時だけポップアップで出す」（`videos.question_popup`）が
+オンのときは、画面中央のポップアップ内の `#question-display` の位置で判定される（オフのときは右側の問題欄）。記録する項目は同じで、`panel` を見ればどちらの配置だったか分かる。
+キャリブレーションの手順・式はこの設定で変わらない。
 回答送信（`answer_submit`）には `questionPanelLooked`（true / false、未キャリブレーションは null）を入れる。
 
 表示: 集中スコア推移のグラフに青の「×」、視線グラフに縦線（凡例「問題パネルを見た」）。
