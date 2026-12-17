@@ -87,8 +87,10 @@ class VideoManagementController < ApplicationController
                        GazeSample.joins(:learning_session).where(learning_sessions: { video_id: @video.id }).exists?
 
     # セッション履歴表示用：最初の 100 セッションのみ取得（メモリ効率化）
+    # timestamp_events は先読みしない（この画面ではセッションごとに個別に数える・絞り込むため、
+    # 先読みすると全イベントを二重にメモリへ載せることになる）
     @learning_sessions = @video.learning_sessions
-      .includes(:user, :timestamp_events)
+      .includes(:user)
       .order(session_start_time: :desc)
       .limit(1000)
 
@@ -123,8 +125,13 @@ class VideoManagementController < ApplicationController
     }
 
     # グラフ初期化用データを準備
-    limited_sessions = @video.learning_sessions.limit(500).includes(:timestamp_events)
-    all_events = limited_sessions.flat_map(&:timestamp_events)
+    # 集計に使う列だけを読む（説明文などを省いてメモリを抑える。受講者が多い動画で本番サーバーのメモリ上限を超えないように）
+    limited_sessions = @video.learning_sessions.limit(500).to_a
+    all_events = TimestampEvent
+      .where(learning_session_id: limited_sessions.map(&:id))
+      .select(:id, :learning_session_id, :timestamp, :session_elapsed, :video_time, :event_type, :additional_data, :concentration_score)
+      .order(:learning_session_id, :id)
+      .to_a
     session_group_map = limited_sessions.each_with_object({}) { |s, h| h[s.id] = s.session_group }
 
     # 時間帯別活動量データ（初期ロード時に計算）
@@ -459,10 +466,13 @@ class VideoManagementController < ApplicationController
 
     # ユーザー別の動画操作マップ
     @user_operations_map_data = @learning_sessions.map do |session|
+      # 種別と再生位置だけを読む（レコードを作らない）
       user_ops = session.timestamp_events
         .where.not(video_time: nil)
         .where("video_time > 0")
-        .select { |e| e.event_type && (e.event_type.include?("pause") || e.event_type.include?("seek") || e.event_type.include?("skip")) }
+        .pluck(:event_type, :video_time)
+        .select { |type, _vt| type && (type.include?("pause") || type.include?("seek") || type.include?("skip")) }
+        .map { |type, vt| Struct.new(:event_type, :video_time).new(type, vt) }
 
       next nil if user_ops.empty?
 
@@ -1640,7 +1650,8 @@ class VideoManagementController < ApplicationController
   def export_events
     require "csv"
 
-    learning_sessions = @video.learning_sessions.includes(:user, :timestamp_events).order(:session_start_time)
+    # timestamp_events は下でセッションごとに読み直すので先読みしない（全イベントを二重に持たないため）
+    learning_sessions = @video.learning_sessions.includes(:user).order(:session_start_time)
 
     csv_data = "\uFEFF" + CSV.generate(headers: true, encoding: "UTF-8") do |csv|
       csv << [
