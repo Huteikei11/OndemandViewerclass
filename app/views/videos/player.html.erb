@@ -40,7 +40,8 @@
     <button type="button" class="btn btn-sm btn-warning" id="gaze-display-banner-btn">全画面に戻す</button>
   </div>
 <% end %>
-<div class="video-player-container">
+<%# 「動画だけの画面」オプション: 右側の問題・メモ欄を出さず、問題は出題時だけ画面中央のポップアップで出す（CSS は .question-popup-mode） %>
+<div class="video-player-container<%= ' question-popup-mode' if @video.question_popup? %>">
   <div class="video-section">
     <% if @video.video_file.attached? %>
       <div class="question-indicator" id="question-indicator" style="display: none;">問題あり！</div>
@@ -324,8 +325,8 @@
       <% end %>
       
       <video id="video-player" controls
-             <%# キャリブレーションを使う動画では、動画だけの全画面（問題パネルが隠れる）を出さない。ページ全体を全画面にする %>
-             <% if @video.gaze_calibration? %>controlsList="nofullscreen"<% end %>
+             <%# キャリブレーションを使う動画と「動画だけの画面」の動画では、動画だけの全画面（問題パネル・ポップアップが隠れる）を出さない。ページ全体を全画面にする %>
+             <% if @video.gaze_calibration? || @video.question_popup? %>controlsList="nofullscreen"<% end %>
              data-session-id="<%= @resume_session&.id %>"
              data-resume-time="<%= @resume_session&.last_video_time_value || 0 %>"
              data-can-resume="<%= @resume_session&.can_resume? || false %>"
@@ -1601,6 +1602,43 @@
     background-color: rgba(255, 255, 255, 0.2);
   }
 
+
+  /* ===== 「動画だけの画面」オプション（.question-popup-mode） =====
+     右側の問題・メモ欄を並べず、動画を幅いっぱいに使う。問題欄（#question-section）は同じ要素のまま
+     画面中央のポップアップにして、出題中（「問題を表示」ボタン待ち・問題表示中）だけ .is-open で出す。
+     要素は同じなので、回答の送信・記録や「問題パネルを見た」の判定（#question-display の位置を毎回測る）はそのまま動く。
+     z-index はキャリブレーション（3000）・表示ずれの案内と視線ポインタ（2500）より下 */
+  .question-popup-mode .side-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.55);
+    border: none;
+    overflow: auto;
+  }
+  .question-popup-mode .side-panel.is-open { display: flex; }
+  .question-popup-mode .notes-section,
+  .question-popup-mode .waiting-message { display: none !important; }
+  .question-popup-mode .question-section {
+    flex: 0 1 auto;
+    width: min(640px, 100%);
+    max-height: calc(100vh - 32px);
+    min-height: 0;
+    border: none;
+    border-radius: 8px;
+    background: #f8f9fa;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+  .question-popup-mode .question-section .section-header { border-radius: 8px 8px 0 0; }
+  .question-popup-mode .question-content { overflow-y: auto; }
+  @media (max-width: 900px) {
+    .question-popup-mode #video-player { max-height: 80vh; }
+  }
+
 </style>
 
 <!-- MediaPipe Face Mesh ライブラリ -->
@@ -1766,6 +1804,44 @@ if (RECORD_GAZE) {
       else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(function() {});
     });
   }
+})();
+
+// 「動画だけの画面」オプション: 問題欄（#question-section）を出題中だけポップアップで出す。
+// 出題・回答・閉じる処理は従来のまま（#question-prompt / #question-display の表示を切り替える）で、
+// ここではその表示を見て、どちらかが出ている間だけ .side-panel に is-open を付ける。記録には何も足さない
+const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
+(function setupQuestionPopup() {
+  if (!QUESTION_POPUP) return;
+  const container = document.querySelector('.video-player-container');
+  const panel = container && container.querySelector('.side-panel');
+  const prompt = document.getElementById('question-prompt');
+  const display = document.getElementById('question-display');
+  if (!panel || !display) return;
+  const shown = function(el) { return !!el && el.style.display !== 'none' && el.style.display !== ''; };
+  function sync() {
+    const open = shown(prompt) || shown(display);
+    if (open === panel.classList.contains('is-open')) return;
+    panel.classList.toggle('is-open', open);
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (open) {
+      // 動画だけの全画面（Firefox などで controlsList が効かない場合）ではポップアップが見えないので、動画の全画面だけは解除する。
+      // ページ全体の全画面（キャリブレーション後の視聴）はそのまま
+      const fs = document.fullscreenElement;
+      if (fs && fs !== document.documentElement && fs.contains && !fs.contains(panel) && document.exitFullscreen) {
+        document.exitFullscreen().catch(function() {});
+      }
+      const btn = document.getElementById('question-reveal-btn');
+      if (shown(prompt) && btn) btn.focus({ preventScroll: true });
+    }
+  }
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-label', '問題');
+  panel.setAttribute('aria-hidden', 'true');
+  const observer = new MutationObserver(sync);
+  [prompt, display].forEach(function(el) { if (el) observer.observe(el, { attributes: true, attributeFilter: ['style'] }); });
+  window.questionPopup = { sync: sync, isOpen: function() { return panel.classList.contains('is-open'); } };
+  sync();
 })();
 
 const GAZE_CALIBRATION = <%= @video.gaze_calibration? ? 'true' : 'false' %>;

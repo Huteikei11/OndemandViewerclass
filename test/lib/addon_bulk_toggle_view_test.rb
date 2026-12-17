@@ -25,7 +25,7 @@ class AddonBulkToggleViewTest < Minitest::Test
   end
 
   def test_basic_settings_are_outside_block
-    %i[is_private question_reveal_button].each do |name|
+    %i[is_private question_reveal_button question_popup].each do |name|
       refute_includes addon_block, "form.check_box :#{name}", "#{name} は対象外のはず"
     end
   end

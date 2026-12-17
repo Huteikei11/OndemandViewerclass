@@ -108,6 +108,18 @@
               </small>
             </div>
 
+            <div class="form-group">
+              <div class="form-check">
+                <%= form.check_box :question_popup, class: "form-check-input" %>
+                <%= form.label :question_popup, "動画だけの画面にし、問題は出題時だけポップアップで出す", class: "form-check-label" %>
+              </div>
+              <small class="form-text text-muted">
+                オンにすると、再生画面の右側の「問題」「メモ」欄をなくし、動画を画面いっぱいに表示します。
+                問題の時刻になると、動画を止めて画面の中央に問題（「問題を表示」ボタン方式ではそのボタン）を重ねて出し、回答して結果が出たら閉じて再生を続けます。
+                回答・反応時間・「問題パネルを見た」の記録はオフのときと同じです。メモ欄は出ません。
+              </small>
+            </div>
+
             <%# 追加機能（キャリブレーション以降）: 先頭の「まとめてオン」で下のチェックボックスを一度に切り替える。保存は通常どおり「保存」ボタンで行う %>
             <div class="addon-options" id="addon-options">
             <div class="form-group addon-master">
