@@ -24,7 +24,8 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
   </head>
 
-  <body>
+  <%# ページごとに body にクラスを付けられる（動画だけの画面ではナビバーを細くするため）。付けないページは従来どおり %>
+  <body<% if content_for?(:body_class) %> class="<%= yield(:body_class) %>"<% end %>>
     <header class="navbar navbar-expand-lg navbar-dark bg-dark">
       <div class="container">
         <%= link_to "OnDemand Video Class", root_path, class: "navbar-brand" %>

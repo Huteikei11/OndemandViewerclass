@@ -30,6 +30,9 @@ class QuestionPopupTest < ActionDispatch::IntegrationTest
     assert_select ".notes-section #note-textarea"
     assert_select "video#video-player[controlslist]", count: 0
     assert_includes response.body, "const QUESTION_POPUP = false;"
+    # ナビバー・情報欄を細くする印は付かない（従来どおりの大きさ）
+    assert_select "body.video-only-mode", count: 0
+    assert_select "body[class]", count: 0
   end
 
   test "オン: 動画だけの画面。問題欄は同じ要素のままポップアップ用の印が付く" do
@@ -44,6 +47,15 @@ class QuestionPopupTest < ActionDispatch::IntegrationTest
     # 動画だけの全画面（ポップアップが隠れる）は出さない
     assert_select "video#video-player[controlslist=nofullscreen]"
     assert_includes response.body, "const QUESTION_POPUP = true;"
+    # 上のナビバーと動画の下の情報欄を細くして、動画に使える高さを広げる
+    assert_select "body.video-only-mode"
+  end
+
+  test "ほかのページの body には印が付かない" do
+    @video.update!(question_popup: true)
+    get edit_video_path(@video)
+    assert_response :success
+    assert_select "body[class]", count: 0
   end
 
   test "編集画面にチェックボックスがあり、保存できる" do
