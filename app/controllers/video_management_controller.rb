@@ -233,13 +233,35 @@ class VideoManagementController < ApplicationController
       }
     end.sort_by { |c| c[:video_time] }
 
+    # 押した前後を集中度（5秒ごとのスコア）の計算から外した結果（「？」を押したセッションだけ）
+    marked_session_ids = confusion_marks.map(&:learning_session_id).uniq
+    exclusion_summaries = all_events
+      .select { |e| marked_session_ids.include?(e.learning_session_id) }
+      .group_by(&:learning_session_id)
+      .values
+      .map { |events| ConfusionExclusion.score_summary(events) }
+    excl_total = exclusion_summaries.sum { |s| s[:total] }
+    excl_kept = exclusion_summaries.sum { |s| s[:kept] }
+    confusion_exclusion = ConfusionExclusion.settings.merge(
+      sessions: exclusion_summaries.size,
+      total_scores: excl_total,
+      excluded_scores: excl_total - excl_kept,
+      excluded_seconds: exclusion_summaries.sum { |s| s[:intervals].sum { |a, b| b - a } }.round(1),
+      average_all: excl_total > 0 ? (exclusion_summaries.sum { |s| s[:sum_all] } / excl_total).round(1) : nil,
+      average_kept: excl_kept > 0 ? (exclusion_summaries.sum { |s| s[:sum_kept] } / excl_kept).round(1) : nil
+    )
+
     @confusion_data = {
       enabled: @video.confusion_button?,
       total_marks: confusion_marks.size,
       total_learners: confusion_marks.map(&:learning_session_id).uniq.size,
       buckets: confusion_rows,
       top_buckets: confusion_rows.sort_by { |d| [ -d[:learners], -d[:count], d[:time] ] }.first(5),
-      comments: confusion_comments
+      comments: confusion_comments,
+      # ヒストグラムを区間幅（10/30/60秒）を変えて描くための生データ: [再生位置(秒), セッションID]
+      mark_times: confusion_marks.map { |e| [ e.video_time.to_f.round(1), e.learning_session_id ] },
+      video_length: @video.duration.to_i,
+      exclusion: confusion_exclusion
     }
 
     # 視聴完了ボタン: watch_complete（押した記録と再生した割合）と post_test_open（視聴後テストを開いた）をセッションごとにまとめる
@@ -511,6 +533,9 @@ class VideoManagementController < ApplicationController
         next unless events.any?  # データがない場合はスキップ
 
         region_at = gaze_region_lookup(session)
+        # 「？」ボタンを押した前後の5秒スコアは、ボタン操作で視線が動いた分なので外す（ConfusionExclusion）
+        confusion_intervals = ConfusionExclusion.intervals(session.timestamp_events.where(event_type: ConfusionExclusion::EVENT_TYPES))
+        events = events.reject { |e| ConfusionExclusion.excluded_score_event?(e, confusion_intervals) }
         {
           label: "#{session.user.email.split('@').first} (#{session.session_start_time.strftime('%m/%d')} ID:#{session.id})",
           # r: その時点の直前5秒間に見ていた領域（center / inside / outside / none）。視線の記録がないセッションは nil
@@ -1027,8 +1052,10 @@ class VideoManagementController < ApplicationController
   end
 
   def prepare_chart_data(events)
+    # 「？」ボタンを押した前後の5秒スコアは集中度の推移から外す（ConfusionExclusion）
+    confusion_intervals = ConfusionExclusion.intervals(events.where(event_type: ConfusionExclusion::EVENT_TYPES))
     {
-      timeline: events.map { |e|
+      timeline: events.reject { |e| ConfusionExclusion.excluded_score_event?(e, confusion_intervals) }.map { |e|
         {
           x: e.session_elapsed,
           y: e.concentration_score,
@@ -1105,6 +1132,9 @@ class VideoManagementController < ApplicationController
     # 1. 集中スコア推移データ（セッション別）
     @score_timeline_data = @learning_sessions.where(video_id: @video.id).map do |session|
       events = session.timestamp_events.where.not(concentration_score: nil).order(:session_elapsed)
+      # 「？」ボタンを押した前後の5秒スコアは外す（ConfusionExclusion）
+      confusion_intervals = ConfusionExclusion.intervals(session.timestamp_events.where(event_type: ConfusionExclusion::EVENT_TYPES))
+      events = events.reject { |e| ConfusionExclusion.excluded_score_event?(e, confusion_intervals) }
       {
         label: "#{session.user.email.split('@').first} (#{session.session_start_time.strftime('%m/%d')} ID:#{session.id})",
         data: events.map { |e| { x: e.session_elapsed.round(1), y: e.concentration_score, video_time: e.video_time } },
@@ -1616,11 +1646,12 @@ class VideoManagementController < ApplicationController
       csv << [
         "セッションID", "ユーザー名", "イベント番号", "タイムスタンプ",
         "セッション経過時間(秒)", "動画再生時間(秒)", "イベントタイプ", "説明",
-        "スコア変動", "累積スコア", "追加データ"
+        "スコア変動", "累積スコア", "追加データ", "「？」の前後で集中度から除外"
       ]
 
       learning_sessions.each do |session|
         events = session.timestamp_events.order(:timestamp)
+        confusion_intervals = ConfusionExclusion.intervals(events)
         cumulative_score = 20
 
         events.each_with_index do |event, index|
@@ -1654,7 +1685,8 @@ class VideoManagementController < ApplicationController
             event.description,
             score_change != 0 ? (score_change > 0 ? "+#{score_change}" : score_change) : "",
             cumulative_score,
-            additional_data_str
+            additional_data_str,
+            ConfusionExclusion.excluded_score_event?(event, confusion_intervals) ? "除外" : ""
           ]
         end
       end

@@ -2875,6 +2875,7 @@ function initializeVideoPlayer() {
       this.lastWindowUpdate = Date.now(); // 最後に1分窓を確定した時刻
       this.lastTimestampRecord = Date.now(); // 最後にタイムスタンプを記録した時刻
       this.lastRecordedScore = 50; // 最後に記録したスコア
+      this.stateExcludedUntil = 0; // この時刻(ms)までは1分窓に状態を入れない（「？」ボタン操作中）
       this.showCalculationDetail = false; // 計算式の表示フラグ
       
       // 集中度判定の設定
@@ -4094,6 +4095,23 @@ function initializeVideoPlayer() {
       }
     }
     
+    // 「？」ボタン: fromMs 以降の状態を1分窓から取り除き、untilMs までは入れない。
+    // ボタンや手元を見て視線が動いた分を、表示する集中度（1分窓・最終スコア）に入れないため。
+    // 5秒ごとの記録（concentration_5sec）はそのまま残し、分析画面の側で同じ範囲を外す（ConfusionExclusion）。
+    excludeStatesBetween(fromMs, untilMs) {
+      this.stateHistory = this.stateHistory.filter(s => s.timestamp < fromMs);
+      this.extendStateExclusion(untilMs);
+      this.currentWindowScore = this.calculateWindowScore();
+    }
+
+    extendStateExclusion(untilMs) {
+      this.stateExcludedUntil = Math.max(this.stateExcludedUntil || 0, untilMs);
+    }
+
+    isStateExcluded(now) {
+      return now < (this.stateExcludedUntil || 0);
+    }
+
     // 新しい集中度システム: 現在窓のスコアを計算
     calculateWindowScore() {
       if (this.stateHistory.length === 0) return 50;
@@ -4214,8 +4232,10 @@ function initializeVideoPlayer() {
         const state = this.determineConcentrationLevel();
         this.currentState = state; // インジケーター表示用に保存
         
-        // 新しい集中度システム: 1分窓に状態追加
-        this.addToStateHistory(state);
+        // 新しい集中度システム: 1分窓に状態追加（「？」ボタン操作中は入れない）
+        if (!this.isStateExcluded(Date.now())) {
+          this.addToStateHistory(state);
+        }
         
         // 新しい集中度システム: 現在窓のスコア計算
         this.currentWindowScore = this.calculateWindowScore();
@@ -6721,7 +6741,9 @@ function initializeVideoPlayer() {
   
   // 「？」ボタン: わかりにくい箇所を講師に伝える
   // 押した瞬間に confusion_mark を記録し、コメント（任意）は送ったときに confusion_comment として別に記録する。
-  // 集中度スコアには影響させない（score は変えず、加点・減点の処理も呼ばない）。
+  // コメント欄を閉じたら confusion_close（最後に操作したのが押してから何秒後か）を記録する。
+  // 押した前後は視線がボタンや手元へ動くので、集中度の1分窓に入れない（加点・減点の処理も呼ばない）。
+  // 外す秒数は app/lib/confusion_exclusion.rb（分析画面側）と同じ値にそろえる。
   (function setupConfusionButton() {
     const btn = document.getElementById('confusion-btn');
     if (!btn) return; // 動画の設定でオフのとき
@@ -6731,6 +6753,10 @@ function initializeVideoPlayer() {
     const closeBtn = document.getElementById('confusion-comment-close');
     const toast = document.getElementById('confusion-toast');
     const DEBOUNCE_MS = 5000; // 5秒以内の連打は1回として数える
+    const CONFUSION_EXCLUDE_BEFORE_MS = 2000;        // 押す2秒前から
+    const CONFUSION_EXCLUDE_AFTER_MS = 3000;         // 押した3秒後まで
+    const CONFUSION_EXCLUDE_AFTER_COMMENT_MS = 2000; // コメントは最後に入力した2秒後まで
+    const CONFUSION_EXCLUDE_MAX_COMMENT_MS = 60000;  // ただし押してから60秒で打ち切る
     let lastPressAt = 0;
     let markSeq = 0;
     let currentMark = null; // コメントを付ける対象の「？」
@@ -6743,7 +6769,27 @@ function initializeVideoPlayer() {
       toastTimer = setTimeout(() => { toast.style.display = 'none'; }, 2000);
     }
 
-    function closeComment() {
+    // コメント欄で入力した（または送った）: 集中度から外す範囲を延ばす
+    function touchComment() {
+      if (!currentMark) return;
+      const now = Date.now();
+      const capped = Math.min(now, currentMark.pressedAt + CONFUSION_EXCLUDE_MAX_COMMENT_MS);
+      currentMark.lastActivityAt = Math.max(currentMark.lastActivityAt, capped);
+      concentrationTracker.extendStateExclusion(capped + CONFUSION_EXCLUDE_AFTER_COMMENT_MS);
+    }
+
+    // いまの「？」のコメント欄を終える。sent: コメントを送ったか
+    function finishMark(sent) {
+      if (!currentMark) return;
+      concentrationTracker.addTimestamp('confusion_close', '「？」コメント欄を閉じた', {
+        markId: currentMark.markId,
+        sent: !!sent,
+        activeSec: Math.round((currentMark.lastActivityAt - currentMark.pressedAt) / 100) / 10
+      });
+    }
+
+    function closeComment(sent) {
+      finishMark(sent);
       commentBox.style.display = 'none';
       commentInput.value = '';
       currentMark = null;
@@ -6757,12 +6803,16 @@ function initializeVideoPlayer() {
         return;
       }
       lastPressAt = now;
+      finishMark(false); // 前の「？」のコメント欄が開いたままなら終える
       const video = document.getElementById('video-player');
       markSeq += 1;
       currentMark = {
         markId: `${now}-${markSeq}`,
-        markVideoTime: video ? video.currentTime : 0
+        markVideoTime: video ? video.currentTime : 0,
+        pressedAt: now,
+        lastActivityAt: now
       };
+      concentrationTracker.excludeStatesBetween(now - CONFUSION_EXCLUDE_BEFORE_MS, now + CONFUSION_EXCLUDE_AFTER_MS);
       concentrationTracker.addTimestamp('confusion_mark', '「？」ボタン', {
         markId: currentMark.markId,
         videoPaused: video ? video.paused : null
@@ -6775,7 +6825,8 @@ function initializeVideoPlayer() {
 
     function sendComment() {
       const text = commentInput.value.trim();
-      if (!currentMark) { closeComment(); return; }
+      if (!currentMark) { closeComment(false); return; }
+      if (text) touchComment();
       if (text) {
         concentrationTracker.addTimestamp('confusion_comment', '「？」コメント', {
           markId: currentMark.markId,
@@ -6784,14 +6835,17 @@ function initializeVideoPlayer() {
         });
         showToast('コメントを送りました');
       }
-      closeComment();
+      closeComment(!!text);
     }
 
     sendBtn.addEventListener('click', sendComment);
-    closeBtn.addEventListener('click', closeComment);
+    closeBtn.addEventListener('click', function() { closeComment(false); });
+    commentInput.addEventListener('input', touchComment);
+    commentInput.addEventListener('compositionupdate', touchComment);
     commentInput.addEventListener('keydown', function(e) {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendComment(); }
-      if (e.key === 'Escape') { closeComment(); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendComment(); return; }
+      if (e.key === 'Escape') { closeComment(false); return; }
+      touchComment();
     });
   })();
 
