@@ -56,8 +56,12 @@
 
           <div id="gazeRegionSection" style="display:none;">
             <div class="gaze-chart-title mt-3">見ている領域（キャリブレーションによる判定）</div>
-            <div style="position:relative; height:260px;"><canvas id="gazeRegionChart"></canvas></div>
-            <div class="gaze-chart-title mt-3">領域ごとの割合</div>
+            <div style="position:relative; height:150px;"><canvas id="gazeRegionChart"></canvas></div>
+            <div id="gazeRegionLegend" class="gaze-map-legend mt-1"></div>
+            <small class="text-muted d-block">色は視線マップの「見ている領域で色分け」と同じです。帯の上の矢印は、見る場所が変わった向きです（一瞬の変化は除き、矢印が重なる所は間引くので、拡大すると細かく出ます）。</small>
+            <div class="gaze-chart-title mt-3" id="gazeRegionStackTitle">区間ごとの領域の割合</div>
+            <div style="position:relative; height:220px;"><canvas id="gazeRegionStackChart"></canvas></div>
+            <div class="gaze-chart-title mt-3">領域ごとの割合（全体）</div>
             <div id="gazeRegionShare" class="gaze-region-share"></div>
           </div>
           <p id="gazeRegionNone" class="small text-muted mt-3 mb-0" style="display:none;">
@@ -84,6 +88,15 @@
   // 集中度: 青の単色の濃淡（薄い = 低い、濃い = 高い）
   var REGION_GROUPS = ['center', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'off'];
   var REGION_COLORS = { center: '#2a78d6', top_left: '#eb6834', top_right: '#1baf7a', bottom_left: '#eda100', bottom_right: '#e87ba4', off: '#898781' };
+  var NO_FACE_COLOR = '#d3d0c8'; // 割合のグラフで「顔未検出」に使う薄い灰色（帯では空白）
+  var GROUP_NAMES = { center: '画面中央', top_left: '左上', top_right: '右上', bottom_left: '左下', bottom_right: '右下', off: '画面外', no_face: '顔未検出' };
+  // 色の帯の上の矢印に使う、各領域のおおよその位置（右・下が正）
+  var REGION_POS = { center: [0, 0], top_left: [-1, -1], top_right: [1, -1], bottom_left: [-1, 1], bottom_right: [1, 1],
+                     off_top: [0, -2], off_bottom: [0, 2], off_left: [-2, 0], off_right: [2, 0] };
+  var BAND_ARROW_ROW = 22;  // 帯の上の矢印の段の高さ（px）
+  var BAND_ARROW_GAP = 14;  // 矢印どうしの最小の間隔（px）。これより詰まる所は間引く
+  var BAND_BLIP = 0.6;      // これより短い一瞬の変化は、矢印と領域名の対象にしない（帯の色には出す）
+  var REGION_AXIS_WIDTH = 48; // 色の帯と割合のグラフで、時間軸の位置をそろえるための縦軸の幅
   var SCORE_RAMP = ['#86b6ef', '#6da7ec', '#5598e7', '#3987e5', '#2a78d6', '#256abf', '#1c5cab', '#184f95', '#104281', '#0d366b'];
   var MAP_LIMIT = 1.6;      // 画面の端（±1）の外をどこまで描くか
   var MAP_MAX_POINTS = 4000;
@@ -219,22 +232,121 @@
     });
   }
 
-  // 領域を縦軸のカテゴリにした階段状の線。1系列なので色は1色
-  function buildRegionChart(samples, events, regions) {
-    var points = [];
+  // 連続して同じ領域を見ていた区間に分ける。顔未検出は rg = null の区間、記録の空白では区間を切る
+  function regionSegments(samples) {
+    var segs = [], cur = null;
     samples.forEach(function(s, i) {
-      var prev = samples[i - 1];
-      if (prev && s.t - prev.t > GAP_SECONDS) points.push({ x: prev.t + GAP_SECONDS / 2, y: NaN, vt: null });
-      var idx = REGION_ORDER.indexOf(s.rg);
-      points.push({ x: s.t, y: idx >= 0 ? idx : NaN, vt: s.vt });
+      var next = samples[i + 1];
+      var end = next && next.t - s.t <= GAP_SECONDS ? next.t : s.t + 0.2;
+      var rg = s.rg && s.rg !== 'no_face' ? s.rg : null;
+      if (cur && cur.rg === rg && cur.end === s.t) { cur.end = end; return; }
+      cur = { rg: rg, start: s.t, end: end };
+      segs.push(cur);
     });
+    return segs;
+  }
+
+  // 一瞬の変化（BAND_BLIP 秒未満）を除いて、前後の同じ領域をつなげる。key で何を同じとみなすかを決める
+  function steadyRuns(segs, key) {
+    var out = [];
+    segs.forEach(function(seg) {
+      if (!seg.rg || seg.end - seg.start < BAND_BLIP) return;
+      var k = key(seg.rg), last = out[out.length - 1];
+      // 間に挟まるのが一瞬の変化や短い顔未検出だけなら、続いているとみなす
+      var joined = !!last && seg.start - last.end <= GAP_SECONDS;
+      if (joined && last.k === k) { last.end = seg.end; return; }
+      out.push({ k: k, start: seg.start, end: seg.end, joined: joined });
+    });
+    return out;
+  }
+
+  // ある領域から別の領域へ移った向き（8方向）の角度。右 = 0、下が正
+  function moveAngle(from, to) {
+    var a = REGION_POS[from], b = REGION_POS[to];
+    if (!a || !b) return null;
+    var dx = Math.sign(b[0] - a[0]), dy = Math.sign(b[1] - a[1]);
+    if (!dx && !dy) return null;
+    return Math.atan2(dy, dx);
+  }
+
+  function groupTextColor(g) {
+    return g === 'bottom_left' || g === 'bottom_right' ? '#0b0b0b' : '#ffffff';
+  }
+
+  // 色の帯・帯の中の領域名・帯の上の矢印を描く
+  var regionBandPlugin = {
+    id: 'gazeRegionBand',
+    beforeDatasetsDraw: function(chart, args, options) {
+      var area = chart.chartArea, xs = chart.scales.x, ctx = chart.ctx;
+      var top = area.top + BAND_ARROW_ROW, height = area.bottom - top;
+      var px = function(t) { return xs.getPixelForValue(t); };
+      var segs = options.segments || [];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(area.left, area.top, area.right - area.left, area.bottom - area.top);
+      ctx.clip();
+      ctx.fillStyle = '#f1f0ec';
+      ctx.fillRect(area.left, top, area.right - area.left, height);
+
+      // 帯。サンプルごとの領域の色で塗る（画面外の4方向は同じ灰色）
+      segs.forEach(function(seg) {
+        if (!seg.rg) return;
+        var x0 = px(seg.start), x1 = px(seg.end);
+        if (x1 < area.left || x0 > area.right) return;
+        ctx.fillStyle = REGION_COLORS[regionGroup(seg.rg)];
+        ctx.fillRect(Math.floor(x0), top, Math.max(1, Math.ceil(x1) - Math.floor(x0)), height);
+      });
+
+      // 領域名。一瞬の変化を除いて続いている所に、幅があれば書く
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      steadyRuns(segs, regionGroup).forEach(function(r) {
+        var vx0 = Math.max(px(r.start), area.left), vx1 = Math.min(px(r.end), area.right);
+        var name = GROUP_NAMES[r.k];
+        if (vx1 - vx0 < ctx.measureText(name).width + 8) return;
+        ctx.fillStyle = groupTextColor(r.k);
+        ctx.fillText(name, (vx0 + vx1) / 2, top + height / 2);
+      });
+
+      // 矢印。見る場所が変わった所に、移った向きを出す（一瞬の変化は除き、詰まる所は間引く）
+      var lastX = -Infinity, y = area.top + BAND_ARROW_ROW / 2, prev = null;
+      ctx.strokeStyle = COLORS.text;
+      ctx.fillStyle = COLORS.text;
+      ctx.lineWidth = 1.5;
+      steadyRuns(segs, function(rg) { return rg; }).forEach(function(r) {
+        var from = prev;
+        prev = r;
+        if (!from || !r.joined) return;
+        var angle = moveAngle(from.k, r.k);
+        var x = px(r.start);
+        if (angle == null || x < area.left || x > area.right || x - lastX < BAND_ARROW_GAP) return;
+        lastX = x;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(-6, 0); ctx.lineTo(3, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(6, 0); ctx.lineTo(1, -4); ctx.lineTo(1, 4); ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+  };
+
+  // 見ている領域を、時間に沿った1本の色の帯で描く（視線マップと同じ色）
+  function buildRegionChart(samples, events, regions) {
+    var points = samples.map(function(s) { return { x: s.t, y: 0.5, vt: s.vt, rg: s.rg }; });
     var syncFromContext = function(ctx) { syncRange(ctx.chart); };
     return new Chart(document.getElementById('gazeRegionChart'), {
       type: 'line',
-      plugins: [ eventLinesPlugin ],
+      plugins: [ regionBandPlugin, eventLinesPlugin ],
       data: { datasets: [{
-        label: '見ている領域', data: points, parsing: false, stepped: true, spanGaps: false,
-        borderColor: COLORS.x, backgroundColor: COLORS.x, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4
+        label: '見ている領域', data: points, parsing: false, showLine: false,
+        pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, borderWidth: 0
       }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
@@ -245,17 +357,12 @@
             title: { display: true, text: '記録開始からの時間（秒）', color: COLORS.text },
             grid: { display: false }, ticks: { color: COLORS.text }
           },
-          y: {
-            reverse: true, min: -0.5, max: REGION_ORDER.length - 0.5,
-            // min/max が -0.5 始まりなので、そのままだと目盛りが 0.5 ずれて領域名が出ない。目盛りを各領域の位置に置く
-            afterBuildTicks: function(axis) { axis.ticks = REGION_ORDER.map(function(_, i) { return { value: i }; }); },
-            grid: { color: COLORS.grid },
-            ticks: { color: COLORS.text, stepSize: 1, autoSkip: false,
-                     callback: function(v) { return Number.isInteger(v) ? regions[REGION_ORDER[v]] : ''; } }
-          }
+          y: { min: 0, max: 1, grid: { display: false }, border: { display: false }, ticks: { display: false },
+               afterFit: function(axis) { axis.width = REGION_AXIS_WIDTH; } }
         },
         plugins: {
           legend: { display: false },
+          gazeRegionBand: { segments: regionSegments(samples) },
           gazeEventLines: { events: events },
           tooltip: { callbacks: {
             title: function(items) {
@@ -263,8 +370,95 @@
               var raw = items[0].raw;
               return raw.x.toFixed(1) + '秒（動画 ' + formatVideoTime(raw.vt) + '）';
             },
-            label: function(item) { return regions[REGION_ORDER[item.parsed.y]] || '-'; }
+            label: function(item) { return regions[item.raw.rg] || '判定なし'; }
           } },
+          zoom: {
+            limits: { x: { min: 'original', max: 'original' } },
+            zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x', onZoom: syncFromContext },
+            pan: { enabled: true, mode: 'x', onPan: syncFromContext }
+          }
+        }
+      }
+    });
+  }
+
+  function renderRegionLegend() {
+    var el = document.getElementById('gazeRegionLegend');
+    el.textContent = '';
+    REGION_GROUPS.concat(['no_face']).forEach(function(g) {
+      var span = document.createElement('span');
+      var sw = document.createElement('span');
+      sw.className = 'swatch';
+      sw.style.background = g === 'no_face' ? '#f1f0ec' : REGION_COLORS[g];
+      if (g === 'no_face') sw.style.border = '1px solid #c9c8c2';
+      span.appendChild(sw);
+      span.appendChild(document.createTextNode(g === 'no_face' ? '空白 = 顔未検出・記録なし' : GROUP_NAMES[g]));
+      el.appendChild(span);
+    });
+  }
+
+  function stackGroup(rg) { return rg === 'no_face' ? 'no_face' : regionGroup(rg); }
+
+  // 一定の区間ごとに、各領域を見ていた割合を積み上げた棒で描く
+  function buildRegionStackChart(samples, events) {
+    var t0 = samples[0].t, t1 = samples[samples.length - 1].t;
+    // 棒が多すぎないよう、長いセッションでは区間を広げる（およそ120本まで）
+    var win = [5, 10, 15, 30, 60, 120, 300].filter(function(w) { return (t1 - t0) / w <= 120; })[0] || 300;
+    document.getElementById('gazeRegionStackTitle').textContent = win + '秒ごとの領域の割合（顔未検出を含む）';
+    var bins = {};
+    samples.forEach(function(s) {
+      var g = stackGroup(s.rg);
+      if (!g) return;
+      var k = Math.floor((s.t - t0) / win);
+      var b = bins[k] || (bins[k] = { n: 0 });
+      b[g] = (b[g] || 0) + 1;
+      b.n++;
+    });
+    var keys = Object.keys(bins).map(Number).sort(function(a, b) { return a - b; });
+    var syncFromContext = function(ctx) { syncRange(ctx.chart); };
+    var datasets = REGION_GROUPS.concat(['no_face']).map(function(g) {
+      return {
+        label: GROUP_NAMES[g],
+        backgroundColor: g === 'no_face' ? NO_FACE_COLOR : REGION_COLORS[g],
+        borderWidth: 0, barPercentage: 1, categoryPercentage: 0.9,
+        data: keys.map(function(k) {
+          return { x: t0 + (k + 0.5) * win, y: (bins[k][g] || 0) * 100 / bins[k].n, from: t0 + k * win, to: t0 + (k + 1) * win };
+        })
+      };
+    });
+    return new Chart(document.getElementById('gazeRegionStackChart'), {
+      type: 'bar',
+      plugins: [ eventLinesPlugin ],
+      data: { datasets: datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: 'index', axis: 'x', intersect: false },
+        scales: {
+          x: {
+            type: 'linear', stacked: true, offset: false, min: t0, max: t1,
+            title: { display: true, text: '記録開始からの時間（秒）', color: COLORS.text },
+            grid: { display: false }, ticks: { color: COLORS.text }
+          },
+          y: {
+            stacked: true, min: 0, max: 100, grid: { color: COLORS.grid },
+            afterFit: function(axis) { axis.width = REGION_AXIS_WIDTH; },
+            ticks: { color: COLORS.text, stepSize: 25, callback: function(v) { return v + '%'; } }
+          }
+        },
+        plugins: {
+          legend: { position: 'top', align: 'end', labels: { color: COLORS.text, boxWidth: 12, boxHeight: 12 } },
+          gazeEventLines: { events: events },
+          tooltip: {
+            filter: function(item) { return item.raw.y > 0; },
+            callbacks: {
+              title: function(items) {
+                if (!items.length) return '';
+                var r = items[0].raw;
+                return Math.round(r.from - t0) + '〜' + Math.round(r.to - t0) + '秒';
+              },
+              label: function(item) { return item.dataset.label + ': ' + item.raw.y.toFixed(0) + '%'; }
+            }
+          },
           zoom: {
             limits: { x: { min: 'original', max: 'original' } },
             zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x', onZoom: syncFromContext },
@@ -290,6 +484,7 @@
       var bar = document.createElement('div');
       bar.className = 'bar';
       bar.style.width = pct.toFixed(1) + '%';
+      bar.style.background = code === 'no_face' ? NO_FACE_COLOR : REGION_COLORS[regionGroup(code)];
       track.appendChild(bar);
       var value = document.createElement('span');
       value.className = 'pct';
@@ -521,6 +716,8 @@
     document.getElementById('gazeRegionNone').style.display = hasRegion ? 'none' : 'block';
     if (hasRegion) {
       charts.push(buildRegionChart(samples, data.events, data.regions));
+      charts.push(buildRegionStackChart(samples, data.events));
+      renderRegionLegend();
       renderRegionShare(samples, data.regions);
     }
     charts.forEach(function(chart) {
