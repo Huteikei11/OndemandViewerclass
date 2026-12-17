@@ -3,6 +3,8 @@
     そのため、プレイヤーへの遷移は常にページ全体を読み直す。 %>
 <%# 動画プレイヤーは固定幅（最大1320px）の枠に入れず、画面の幅いっぱいに広げる %>
 <% content_for :main_class, "player-main" %>
+<%# 「動画だけの画面」では上のナビバーと動画の下の情報欄を細くして、動画に使える高さを広げる（CSS は body.video-only-mode） %>
+<% content_for :body_class, "video-only-mode" if @video.question_popup? %>
 <% content_for :head do %>
   <meta name="turbo-visit-control" content="reload">
   <meta name="turbo-cache-control" content="no-cache">
@@ -1638,6 +1640,78 @@
   @media (max-width: 900px) {
     .question-popup-mode #video-player { max-height: 80vh; }
   }
+
+
+  /* ===== 「動画だけの画面」: 縦の余白を詰めて動画を大きくする（body.video-only-mode。オフの動画は従来どおり） =====
+     動画の大きさは使える高さで決まるので、上のナビバー（約56px→約30px）と動画の下の情報欄（約190px→約40px）を細くする。
+     情報欄はタイトル・ボタン・集中度ゲージを1行に並べ、ゲージは横向きの小さい棒にする */
+  body.video-only-mode > header.navbar {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  body.video-only-mode > header.navbar .navbar-brand {
+    font-size: 14px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  /* 幅が狭いウィンドウでもナビバーの中身を1行に並べる（Bootstrap は 992px 未満で縦並びにするため） */
+  body.video-only-mode > header.navbar .navbar-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  body.video-only-mode > header.navbar .navbar-text,
+  body.video-only-mode > header.navbar .nav-link {
+    font-size: 12px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  body.video-only-mode .video-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 10px;
+  }
+  body.video-only-mode .video-info h1 {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 35%;
+    margin: 0;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body.video-only-mode .video-actions {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  body.video-only-mode .video-actions .btn {
+    padding: 2px 10px;
+    font-size: 13px;
+  }
+  body.video-only-mode .concentration-gauge {
+    flex-direction: row;
+    gap: 6px;
+    min-width: 0;
+    margin-left: auto;
+    padding: 3px 8px;
+    border-radius: 6px;
+  }
+  body.video-only-mode .gauge-header {
+    width: auto;
+    margin: 0;
+    gap: 6px;
+  }
+  /* 縦の棒（上が緑）を横の棒（右が緑）にする */
+  body.video-only-mode .gauge-bar {
+    flex-direction: row-reverse;
+    width: 60px;
+    height: 10px;
+    margin: 0;
+  }
+  body.video-only-mode .gauge-score { min-width: 32px; }
 
 </style>
 
