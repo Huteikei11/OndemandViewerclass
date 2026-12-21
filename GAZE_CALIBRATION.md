@@ -120,6 +120,7 @@ gaze_samples.gaze_region と姿勢のずれ（posture_shift ほか）を200msご
 閉じたあと、5秒窓は空から作り直し、1分窓の確定時刻はキャリブレーションにかかった時間だけ後ろにずらす（1分窓にキャリブレーションの時間を数えない）。
 `gaze_calibration` イベントはこれまでどおり記録する。出題時の簡易キャリブレーション（5節）はこの対象ではなく、これまでどおり記録する。
 判定は `window.gazeRegion.isCalibrating()` と `ConcentrationTracker.updateCalibrationPause()`。
+画面が出ている間は記録の経過時間（sessionElapsed）も止め、開いた・閉じたときに `calibration_open` / `calibration_close`（`calibrationSeconds` 付き）を記録する。分析画面の一覧の学習時間からもこの間を外す（`ConcentrationTracker.calibrationClockChanged()`、`SessionEventKeys.active_seconds`）。
 
 ## 4. 回帰モデル
 
@@ -421,3 +422,4 @@ LIMIT=20 bin/rails runner script/gaze_calibration_loo.rb
 | v7 | 2026-12-16 | （モデルの変更なし）分析画面の視線グラフ「見ている領域」で縦軸に領域名が出なかったのを直す（目盛りが 0.5 ずれていた） |
 | v7 | 2026-12-17 | （モデルの変更なし）分析画面の視線グラフ「見ている領域」を、階段状の線から色の帯（移った向きの矢印付き）に変え、区間ごとの割合の積み上げ棒を追加 |
 | v7 | 2026-12-21 | （モデルの変更なし）キャリブレーション画面（最初・やり直し）が出ている間は、視線データと集中度（5秒窓・1分窓とその記録）を記録しない。閉じたら5秒窓を作り直し、1分窓の確定をその分ずらす。出題時の簡易キャリブレーションは変えない |
+| v7 | 2026-12-22 | （モデルの変更なし）キャリブレーション画面が出ている間は経過時間も止め、calibration_open / calibration_close を記録する。一覧の学習時間からもその間を外す |
