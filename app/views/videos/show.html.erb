@@ -23,7 +23,8 @@
       <div class="col-md-8">
         <div class="video-container">
           <% if @video.video_file.attached? %>
-            <video controls>
+            <%# 再生画面と同じく、ダウンロード・ピクチャーインピクチャー・右クリックメニューは出さない %>
+            <video controls controlsList="nodownload" disablePictureInPicture oncontextmenu="return false;">
               <source src="<%= url_for(@video.video_file) %>" type="<%= @video.video_file.content_type %>">
               Your browser does not support the video tag.
             </video>

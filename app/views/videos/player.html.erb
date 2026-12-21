@@ -327,8 +327,10 @@
       <% end %>
       
       <video id="video-player" controls
-             <%# キャリブレーションを使う動画と「動画だけの画面」の動画では、動画だけの全画面（問題パネル・ポップアップが隠れる）を出さない。ページ全体を全画面にする %>
-             <% if @video.gaze_calibration? || @video.question_popup? %>controlsList="nofullscreen"<% end %>
+             <%# ︙メニューの「ダウンロード」と、ピクチャーインピクチャーは出さない（講義動画を保存・別窓で見られないように）。
+                 キャリブレーションを使う動画と「動画だけの画面」の動画では、動画だけの全画面（問題パネル・ポップアップが隠れる）も出さない。ページ全体を全画面にする %>
+             controlsList="nodownload<%= ' nofullscreen' if @video.gaze_calibration? || @video.question_popup? %>"
+             disablePictureInPicture
              data-session-id="<%= @resume_session&.id %>"
              data-resume-time="<%= @resume_session&.last_video_time_value || 0 %>"
              data-can-resume="<%= @resume_session&.can_resume? || false %>"
@@ -7424,6 +7426,41 @@ function initializeVideoPlayer() {
       currentSrc: videoPlayer.currentSrc
     });
     
+    // 講義動画を保存したり、別の小窓で見たりできないようにする
+    // - ︙メニューの「ダウンロード」とピクチャーインピクチャーは、video タグの属性（controlsList="nodownload"・disablePictureInPicture）で出さない
+    // - 動画の上の右クリックメニュー（「名前を付けて動画を保存」「ピクチャー イン ピクチャー」など）は出さない
+    // - それでもピクチャーインピクチャーに入ったとき（属性に対応していないブラウザなど）は、すぐに元に戻す
+    // 開発者ツールなどで動画のURLを取り出して保存することまでは防げない
+    // 記録するイベントは増やさない
+    (function blockVideoDownloadAndPip(video) {
+      video.addEventListener('contextmenu', function(e) { e.preventDefault(); });
+      try { video.disablePictureInPicture = true; } catch (e) {}
+      video.addEventListener('enterpictureinpicture', function() {
+        if (document.pictureInPictureElement && typeof document.exitPictureInPicture === 'function') {
+          document.exitPictureInPicture().catch(function() {});
+        }
+      });
+    })(videoPlayer);
+
+    // 動画が最後まで進んだら、最後の場面で止めたままにする（先頭に戻って再生し直さないように）
+    // ブラウザは「最後まで再生し終えた」状態で再生ボタン・スペースキー・動画のクリックを受けると、先頭に戻して最初から再生する。
+    // そうならないよう、終わったら再生位置を終わりの 0.1 秒手前に置く（再生を押しても残りの 0.1 秒で止まるだけ）。
+    // シークバーで前に戻せば、そこから見直せる。再開やシークで終わりちょうどに置かれたときも同じにする
+    (function holdAtVideoEnd(video) {
+      const BACK_SEC = 0.1;
+      function stepBackFromEnd() {
+        const d = video.duration;
+        if (!isFinite(d) || d <= BACK_SEC * 2) return;
+        if (!video.paused) video.pause();
+        if (video.currentTime > d - BACK_SEC) video.currentTime = d - BACK_SEC;
+      }
+      // ended の他の処理（video_end の記録、視聴完了ボタンの表示）が終わってから動かす
+      video.addEventListener('ended', function() { setTimeout(stepBackFromEnd, 0); });
+      video.addEventListener('seeked', function() {
+        if (video.paused && video.ended) setTimeout(stepBackFromEnd, 0);
+      });
+    })(videoPlayer);
+
     // 動画エラーハンドリング
     videoPlayer.addEventListener('error', function(e) {
       const now = Date.now();
