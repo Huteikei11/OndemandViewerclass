@@ -5602,10 +5602,16 @@ function initializeVideoPlayer() {
         concentrationScore: additionalData.score !== undefined ? additionalData.score : (additionalData.concentrationScore !== undefined ? additionalData.concentrationScore : this.displayScore)
       };
       
+      // ページを離れる時点で再生中なら、最後のイベントからいままでも視聴していた時間として扱う。
+      // （以前は session_end を必ずアイドル扱いにしていたため、読み込み直すと最後のイベント（最大5秒前）の
+      //   位置・経過時間まで戻ってから再開していた）
+      const playingAtEnd = eventType === 'session_end' && this.isVideoPlaying(currentVideoElement);
+      if (playingAtEnd) timestampEntry.playingAtEnd = true;
+
       this.timestampLog.push(timestampEntry);
 
-      // session_end 以外のイベントで lastActiveElapsed を更新
-      if (eventType !== 'session_end') {
+      // session_end 以外のイベントと、再生中に離れたときの session_end で lastActiveElapsed を更新
+      if (eventType !== 'session_end' || playingAtEnd) {
         this.lastActiveElapsed = sessionElapsed;
       }
 
@@ -5767,6 +5773,19 @@ function initializeVideoPlayer() {
     }
     
     // この記録係が保存しているセッションのID（自分の動画要素に持たせる。ページ移動後の別の動画要素は見ない）
+    isVideoPlaying(videoEl) {
+      const v = videoEl || document.getElementById('video-player') || this.videoElement;
+      return !!(v && !v.paused && !v.ended);
+    }
+
+    // いまの時点の累積経過時間。再生中なら現在時刻まで、止まっていれば最後のイベント時点まで
+    activeElapsedNow() {
+      if (this.isVideoPlaying()) {
+        return (Date.now() - this.sessionStartTime) / 1000 + this.elapsedOffset;
+      }
+      return this.lastActiveElapsed || 0;
+    }
+
     currentSessionId() {
       return (this.videoElement && this.videoElement.dataset && this.videoElement.dataset.sessionId) || '';
     }
@@ -8417,7 +8436,8 @@ if (!window.resumeHandlersRegistered) {
     // 経過時間は、保存側と同じ「最後のイベント時点の累積経過時間」を送る。
     // 以前は「このページを開いてからの秒数＋上乗せ」を別に数えていて、ページ移動のあとに
     // 古いページの秒数（上乗せ0）が書き込まれ、次の再開の経過時間が 293秒→160秒 のように減っていた。
-    const sessionElapsed = tracker.lastActiveElapsed || 0;
+    // 再生中に離れたときは、離れた時点までを数える（保存側の session_end と同じ値になる）
+    const sessionElapsed = (typeof tracker.activeElapsedNow === 'function') ? tracker.activeElapsedNow() : (tracker.lastActiveElapsed || 0);
 
     console.log('[ページ離脱] セッション保存:', { videoTime, sessionElapsed, sessionId });
 

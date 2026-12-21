@@ -2052,7 +2052,8 @@
                           <span class="text-warning">進行中</span>
                         <% end %>
                       </td>
-                      <td><%= session.format_duration %></td>
+                      <%# 学習時間は記録がある時間の合計（再開までの空き時間を含めない）。開始〜終了の差はマウスを重ねると出る %>
+                      <td title="開始〜終了: <%= session.format_duration %>"><%= session.session_end_time ? session.format_active_duration : "進行中" %></td>
                       <td>
                         <% if session.final_score %>
                           <span class="badge <%= session.final_score >= 70 ? 'bg-success' : session.final_score >= 50 ? 'bg-warning' : 'bg-danger' %>">
@@ -2062,7 +2063,8 @@
                           -
                         <% end %>
                       </td>
-                      <td><%= session.total_events || session.timestamp_events.count %></td>
+                      <%# セッションに入っているイベントの件数（読み込み済みの関連を数えるので追加の問い合わせはない） %>
+                      <td><%= session.timestamp_events.size %></td>
                       <td class="text-center"><%= operation_stats[:pause_count] %></td>
                       <td class="text-center"><%= operation_stats[:forward_seek_count] %></td>
                       <td class="text-center"><%= operation_stats[:backward_seek_count] %></td>

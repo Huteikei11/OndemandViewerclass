@@ -22,6 +22,53 @@ module SessionEventKeys
     Time.at(Rational(ms, 1000))
   end
 
+  SEGMENT_START_EVENTS = %w[session_start session_resumed].freeze
+
+  # 記録がある時間の合計（秒）。rows は [時刻, イベント種別] の配列。
+  # 開いていたページごとに「開いた（session_start / session_resumed）〜離れた（session_end）」を足す。
+  # 離れた記録がないページは、次のページを開く直前の最後のイベントまで。どこにも属さない session_end（重複など）は無視する。
+  def active_seconds(rows)
+    rows = rows.reject { |t, _| t.nil? }.sort_by(&:first)
+    return nil if rows.empty?
+
+    total = 0.0
+    open_from = nil
+    last_t = nil
+    rows.each do |t, type|
+      if SEGMENT_START_EVENTS.include?(type)
+        total += last_t - open_from if open_from
+        open_from = t
+      elsif type == "session_end"
+        if open_from
+          total += t - open_from
+          open_from = nil
+        end
+      else
+        open_from ||= t
+      end
+      last_t = t
+    end
+    total += last_t - open_from if open_from
+    total.to_f
+  end
+
+  # 次に再開する位置と累積経過時間を、届いた記録から決める。[動画の位置, 経過時間] を返す。
+  # - 位置: 最後の記録がページ離脱（session_end）なら、その時点の動画の位置を使う（離れた瞬間の位置なので正確）。
+  #   以前は session_end を除いた最後のイベントの位置を使っていたため、読み込み直すと最大5秒ほど前に戻っていた。
+  # - 経過時間: 再生中に離れた session_end（playingAtEnd）なら、その時点まで数える。
+  #   止まっていたあとの session_end は、離れるまで放置していた時間を含むので、従来どおり直前のイベント時点にする。
+  def resume_point(timestamp_log)
+    return [ 0.0, 0.0 ] if timestamp_log.nil? || timestamp_log.empty?
+
+    last = timestamp_log.last
+    before_end = timestamp_log.reject { |e| e["eventType"] == "session_end" }.last || last
+    ended_here = last["eventType"] == "session_end"
+
+    position_from = ended_here && last["videoTime"].to_f > 0 ? last : before_end
+    elapsed_from  = ended_here && last["playingAtEnd"] ? last : before_end
+    [ position_from["videoTime"].to_f, elapsed_from["sessionElapsed"].to_f ]
+  end
+
   # 既存の [timestamp, event_type] の組から照合用の集合を作る
   def build_index(rows)
     exact = {}

@@ -57,4 +57,62 @@ class SessionEventKeysTest < Minitest::Test
     assert_equal [], SessionEventKeys.holding_keys(nil)
     assert_equal 1, SessionEventKeys.holding_keys(log, sample: 1).size
   end
+  # --- 再開位置・経過時間 ---
+  def ev(type, vt, el, extra = {})
+    { "eventType" => type, "videoTime" => vt, "sessionElapsed" => el }.merge(extra)
+  end
+
+  def test_resume_point_uses_position_at_leave
+    log = [ ev("concentration_5sec", 29.7, 1170.6), ev("session_end", 32.4, 1173.2, "playingAtEnd" => true) ]
+    assert_equal [ 32.4, 1173.2 ], SessionEventKeys.resume_point(log)
+  end
+
+  def test_resume_point_paused_end_keeps_elapsed_of_last_event
+    # 止めたまま放置して離れたとき: 位置は離れた時点、経過時間は放置した時間を含めない
+    log = [ ev("video_pause", 20.0, 100.0), ev("session_end", 20.0, 400.0) ]
+    assert_equal [ 20.0, 100.0 ], SessionEventKeys.resume_point(log)
+  end
+
+  def test_resume_point_without_session_end
+    log = [ ev("video_play", 5.0, 10.0), ev("concentration_5sec", 9.0, 14.0) ]
+    assert_equal [ 9.0, 14.0 ], SessionEventKeys.resume_point(log)
+  end
+
+  def test_resume_point_ignores_zero_position_at_end
+    log = [ ev("video_skip", 30.0, 50.0), ev("session_end", 0.0, 50.2) ]
+    assert_equal [ 30.0, 50.0 ], SessionEventKeys.resume_point(log)
+    assert_equal [ 0.0, 0.0 ], SessionEventKeys.resume_point([])
+    assert_equal [ 0.0, 0.0 ], SessionEventKeys.resume_point(nil)
+  end
+
+  # --- 記録がある時間の合計 ---
+  def at(sec)
+    Time.at(1_765_766_400 + sec)
+  end
+
+  def test_active_seconds_skips_gap_between_pages
+    rows = [
+      [ at(0), "session_start" ], [ at(30), "concentration_5sec" ], [ at(60), "session_end" ],
+      [ at(6 * 3600), "session_resumed" ], [ at(6 * 3600 + 40), "session_end" ]
+    ]
+    assert_in_delta 100.0, SessionEventKeys.active_seconds(rows), 0.001
+  end
+
+  def test_active_seconds_page_without_end_counts_to_its_last_event
+    rows = [
+      [ at(0), "session_start" ], [ at(50), "concentration_5sec" ],   # 離れた記録なし
+      [ at(3600), "session_resumed" ], [ at(3610), "session_end" ]
+    ]
+    assert_in_delta 60.0, SessionEventKeys.active_seconds(rows), 0.001
+  end
+
+  def test_active_seconds_handles_unordered_and_stray_end
+    rows = [
+      [ at(20), "session_end" ], [ at(0), "concentration_5sec" ], [ at(25), "session_end" ],
+      [ at(100), "session_resumed" ], [ at(110), "video_play" ]
+    ]
+    # 0〜20 と 100〜110。25 の session_end はどこにも属さないので無視
+    assert_in_delta 30.0, SessionEventKeys.active_seconds(rows), 0.001
+    assert_nil SessionEventKeys.active_seconds([])
+  end
 end

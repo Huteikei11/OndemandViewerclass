@@ -64,10 +64,31 @@ class LearningSession < ApplicationRecord
     duration / 60.0
   end
 
+  # 記録がある時間の合計（秒）。開いていたページごとに「開いた〜離れた」を足す（SessionEventKeys.active_seconds）。
+  # 再開したセッションは、開始〜終了の差（duration）だと、前回離れてから再開するまでの空き時間も入ってしまうため。
+  # 記録データは読むだけで変えない。イベントがなければ duration を返す。
+  def active_duration
+    rows = if timestamp_events.loaded?
+             timestamp_events.map { |e| [ e.timestamp, e.event_type ] }
+    else
+             timestamp_events.pluck(:timestamp, :event_type)
+    end
+    seconds = SessionEventKeys.active_seconds(rows)
+    seconds.nil? ? duration : seconds.round
+  end
+
+  def format_active_duration
+    format_seconds(active_duration)
+  end
+
   def format_duration
     return "進行中" unless session_end_time
 
-    duration_seconds = duration
+    format_seconds(duration)
+  end
+
+  def format_seconds(duration_seconds)
+    duration_seconds = duration_seconds.to_i
     hours = duration_seconds / 3600
     minutes = (duration_seconds % 3600) / 60
     seconds = duration_seconds % 60

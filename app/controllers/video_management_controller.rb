@@ -806,14 +806,8 @@ class VideoManagementController < ApplicationController
         updated_session_data = learning_session.session_data || {}
         updated_session_data["last_video_position"] = session_info["last_video_position"] if session_info["last_video_position"]
 
-        # 最後のイベントから動画時刻を取得（session_end のアイドル時間を除外）
-        last_video_time = 0.0
-        last_session_elapsed = 0.0
-        if timestamp_log.any?
-          last_event = timestamp_log.reject { |e| e["eventType"] == "session_end" }.last || timestamp_log.last
-          last_video_time = last_event["videoTime"].to_f
-          last_session_elapsed = last_event["sessionElapsed"].to_f
-        end
+        # 次に再開する位置と経過時間（session_end のアイドル時間は除外。再生中に離れたときは離れた時点まで）
+        last_video_time, last_session_elapsed = SessionEventKeys.resume_point(timestamp_log)
 
         # セッション更新：last_video_time カラムが存在する場合のみ設定
         update_attrs = {
@@ -843,14 +837,14 @@ class VideoManagementController < ApplicationController
       else
         # セッションがまだ進行中の場合、最後の動画時刻と経過時間を更新
         if timestamp_log.any?
-          last_event = timestamp_log.reject { |e| e["eventType"] == "session_end" }.last || timestamp_log.last
+          resume_time, resume_elapsed = SessionEventKeys.resume_point(timestamp_log)
           update_attrs = { total_events: timestamp_log.length }
           update_attrs[:is_active] = true if learning_session.has_attribute?(:is_active)
 
           # last_video_time カラムが存在する場合のみ設定
           if learning_session.has_attribute?(:last_video_time)
-            update_attrs[:last_video_time] = last_event["videoTime"].to_f
-            update_attrs[:last_session_elapsed] = last_event["sessionElapsed"].to_f
+            update_attrs[:last_video_time] = resume_time
+            update_attrs[:last_session_elapsed] = resume_elapsed
           end
 
           learning_session.update!(update_attrs)
@@ -892,6 +886,10 @@ class VideoManagementController < ApplicationController
         TimestampEvent.insert_all(events_to_insert)
         Rails.logger.info "#{new_events.length}件の新しいタイムスタンプイベントを保存しました"
       end
+
+      # イベント数は、このページで送った件数ではなく、セッションに入っている件数にする
+      # （再開したセッションでは、送られてくる記録はそのページの分だけなので、以前は最後のページの件数になっていた）
+      learning_session.update_column(:total_events, learning_session.timestamp_events.count)
 
       render json: { success: true, session_id: learning_session.id }
     rescue ActiveRecord::RecordNotFound => e
