@@ -338,16 +338,20 @@
       </video>
 
       <% if @video.watch_complete_button? %>
-        <!-- 視聴完了ボタン: 動画の終わり（または95%以降）で表示。押すと watch_complete を記録し、視聴後テストへのリンクを出す -->
+        <!-- 視聴完了ボタン: 動画の終わり（または95%以降）で表示。押すと watch_complete を記録してこのページを閉じる
+             （視聴後テストがあれば新しいタブで開き、このタブは「戻る」と同じくホーム画面へ移る） -->
         <div class="watch-complete-area" id="watch-complete-area" style="display:none;"
              data-post-test-url="<%= @video.post_test_url %>"
-             data-post-test-id-entry="<%= @video.post_test_id_entry %>">
-          <span class="watch-complete-text" id="watch-complete-text">動画を最後まで見たら、「視聴完了」を押してください。</span>
+             data-post-test-id-entry="<%= @video.post_test_id_entry %>"
+             data-home-url="<%= root_path %>">
+          <span class="watch-complete-text" id="watch-complete-text">
+            <% if @video.post_test_url.present? %>
+              動画を最後まで見たら、「視聴完了」を押してください。視聴後テストが新しいタブで開き、この画面はホームに戻ります。
+            <% else %>
+              動画を最後まで見たら、「視聴完了」を押してください。押すとホームに戻ります。
+            <% end %>
+          </span>
           <button type="button" class="btn btn-success" id="watch-complete-btn">視聴完了</button>
-          <% if @video.post_test_url.present? %>
-            <a href="<%= @video.post_test_url %>" target="_blank" rel="noopener noreferrer"
-               class="btn btn-warning" id="post-test-link" style="display:none;">視聴後テストへ進む</a>
-          <% end %>
         </div>
       <% end %>
       
@@ -392,7 +396,7 @@
         <% if @video.pdf_file.attached? %>
           <a href="<%= url_for(@video.pdf_file) %>" target="_blank" class="btn btn-primary">講義資料を開く</a>
         <% end %>
-        <%= link_to '戻る', root_path, class: "btn btn-secondary" %>
+        <%= link_to '戻る', root_path, class: "btn btn-secondary", id: "back-to-home-link" %>
         <!-- ページ全体を全画面にする（全画面のときはビューワが画面いっぱいに広がる） -->
         <button type="button" class="btn btn-outline-light" id="page-fullscreen-btn">全画面</button>
         <% if @video.confusion_button? %>
@@ -7038,7 +7042,11 @@ function initializeVideoPlayer() {
   // 視聴完了ボタンと視聴後テスト（Googleフォームなど）
   // - 動画の終わり（ended）か、再生位置が95%を過ぎたらボタンを出す
   // - 押すと watch_complete を記録。このページで実際に再生した秒（1秒単位、シーク・スキップした部分は数えない）の割合も付ける
-  // - 視聴後テストのリンクを開くと post_test_open を記録
+  // - 押したら、このページを開いたまま見ていない時間が記録され続けないよう、すぐにページを離れる
+  //   視聴後テストがあるとき: テストを新しいタブで開き（post_test_open を記録）、このタブはホーム画面へ
+  //   ないとき: 「戻る」ボタンと同じようにホーム画面へ
+  //   ホームへの移動は「戻る」と同じ Turbo の画面遷移なので、既存の処理（turbo:before-visit）で
+  //   session_end の記録・保存、カメラと視線記録の停止が行われる
   // - 識別用の項目名が設定されているときだけ、セッション番号をフォームに事前入力する（名前・メールは渡さない）
   // 集中度スコアには影響させない
   (function setupWatchComplete() {
@@ -7048,7 +7056,7 @@ function initializeVideoPlayer() {
     if (!video) return;
     const btn = document.getElementById('watch-complete-btn');
     const text = document.getElementById('watch-complete-text');
-    const testLink = document.getElementById('post-test-link');
+    const testUrl = area.dataset.postTestUrl || '';
     const SHOW_RATIO = 0.95;
     const MAX_STEP_SEC = 3; // これより大きい再生位置の飛びはシークとみなし、再生した秒に数えない
     const watchedSeconds = new Set();
@@ -7096,6 +7104,34 @@ function initializeVideoPlayer() {
       return Math.min(1, watchedSeconds.size / Math.ceil(d));
     }
 
+    // 視聴後テストのURL。識別用の項目名があり、セッション番号が決まっているときだけ事前入力する（名前・メールは渡さない）
+    function buildTestUrl() {
+      const entry = area.dataset.postTestIdEntry;
+      const sessionId = video.dataset.sessionId;
+      if (entry && /^entry\.\d+$/.test(entry) && sessionId) {
+        try {
+          const url = new URL(testUrl);
+          url.searchParams.set('usp', 'pp_url');
+          url.searchParams.set(entry, sessionId);
+          return { url: url.toString(), passedId: true };
+        } catch (e) {
+          console.warn('[視聴後テスト] URLを組み立てられませんでした:', e);
+        }
+      }
+      return { url: testUrl, passedId: false };
+    }
+
+    // 「戻る」ボタンと同じ移動（Turbo の画面遷移）。Turbo がなければ通常のページ移動
+    function goHome() {
+      const backLink = document.getElementById('back-to-home-link');
+      const homeUrl = (backLink && backLink.getAttribute('href')) || area.dataset.homeUrl || '/';
+      if (window.Turbo && typeof window.Turbo.visit === 'function') {
+        window.Turbo.visit(homeUrl);
+      } else {
+        window.location.href = homeUrl;
+      }
+    }
+
     btn.addEventListener('click', function() {
       if (completed) return;
       completed = true;
@@ -7111,37 +7147,37 @@ function initializeVideoPlayer() {
       });
       btn.disabled = true;
       btn.textContent = '視聴完了を記録しました';
-      if (testLink) {
-        text.textContent = 'おつかれさまでした。続けて視聴後テストに答えてください。';
-        testLink.style.display = 'inline-block';
+      try { video.pause(); } catch (e) {}
+
+      if (testUrl) {
+        const test = buildTestUrl();
+        concentrationTracker.addTimestamp('post_test_open', '視聴後テストを開いた', {
+          passedSessionId: test.passedId
+        });
+        // クリックの処理の中で開く（ポップアップブロックを避ける）
+        const win = window.open(test.url, '_blank');
+        if (win) {
+          try { win.opener = null; } catch (e) {}
+          text.textContent = 'おつかれさまでした。新しいタブの視聴後テストに答えてください。';
+          goHome();
+        } else {
+          // 新しいタブが開けなかったとき（ポップアップブロックなど）は、このタブでテストへ移る。
+          // 移る前にセッションを終えて保存する（ページを離れるときの送信だけだと、長い記録は送りきれないことがあるため）
+          text.textContent = 'おつかれさまでした。視聴後テストへ移ります。';
+          try {
+            if (window.concentrationTracker && !window.concentrationTracker.destroyed) {
+              window.concentrationTracker.destroy();
+            }
+          } catch (e) {
+            console.warn('[視聴完了] セッション終了の保存でエラー:', e);
+          }
+          window.location.href = test.url;
+        }
       } else {
-        text.textContent = 'おつかれさまでした。';
+        text.textContent = 'おつかれさまでした。ホームに戻ります。';
+        goHome();
       }
     });
-
-    if (testLink) {
-      testLink.addEventListener('click', function() {
-        const baseUrl = area.dataset.postTestUrl || testLink.getAttribute('href');
-        const entry = area.dataset.postTestIdEntry;
-        const sessionId = video.dataset.sessionId;
-        let passedId = false;
-        // 識別用の項目名があり、セッション番号が決まっているときだけ事前入力する
-        if (entry && /^entry\.\d+$/.test(entry) && sessionId) {
-          try {
-            const url = new URL(baseUrl);
-            url.searchParams.set('usp', 'pp_url');
-            url.searchParams.set(entry, sessionId);
-            testLink.href = url.toString();
-            passedId = true;
-          } catch (e) {
-            console.warn('[視聴後テスト] URLを組み立てられませんでした:', e);
-          }
-        }
-        concentrationTracker.addTimestamp('post_test_open', '視聴後テストを開いた', {
-          passedSessionId: passedId
-        });
-      });
-    }
   })();
 
   let activeQuestion = null;
