@@ -1754,6 +1754,8 @@ if (RECORD_GAZE) {
     function sample() {
       const t = window.concentrationTracker;
       if (!t || !t.sessionStartTime || document.hidden) return;
+      // キャリブレーション画面が出ている間は記録しない（点を目で追っている間の視線は、動画を見ている視線ではないため）
+      if (window.gazeRegion && window.gazeRegion.isCalibrating && window.gazeRegion.isCalibrating()) return;
       const now   = Date.now();
       const video = document.getElementById('video-player');
       const vel   = t.gazeVelocity || { x: null, y: null };
@@ -2882,9 +2884,15 @@ if (GAZE_CALIBRATION) {
       }, 300);
     }
 
+    // キャリブレーション画面（最初・やり直し・表示が変わったときのやり直し）が出ているか。
+    // 出ている間（説明・測定・結果の画面を含め、閉じるまで）は視線と集中度を記録しない。
+    // 出題時の簡易キャリブレーション（maybeRecalibrate）はこの画面を使わないので、これまでどおり記録する。
+    let fullCalibrationOpen = false;
+
     function openOverlay() {
       const video = document.getElementById('video-player');
       if (video && !video.paused) video.pause();
+      fullCalibrationOpen = true;
       overlay.style.display = 'block';
       showPanel(intro.dataset.original, { label: '開始', action: runCalibration }, { label: 'スキップ', action: closeOverlay }, true);
       watchCamera();
@@ -2892,6 +2900,7 @@ if (GAZE_CALIBRATION) {
 
     function closeOverlay() {
       clearInterval(cameraTimer);
+      fullCalibrationOpen = false;
       overlay.style.display = 'none';
     }
 
@@ -2921,6 +2930,8 @@ if (GAZE_CALIBRATION) {
       isAligned: isAligned,
       display: function() { return model ? model.display : null; },
       isBusy: function() { return overlay.style.display === 'block'; },
+      // キャリブレーション画面が出ている間は true（視線の記録と集中度の計算を止める）
+      isCalibrating: function() { return fullCalibrationOpen; },
       maybeRecalibrate: maybeRecalibrate
     };
   })();
@@ -4262,6 +4273,24 @@ function initializeVideoPlayer() {
       return now < (this.stateExcludedUntil || 0);
     }
 
+    // キャリブレーション画面が出ているかを調べ、出ている間は true を返す。
+    // 出ている間は5秒窓・1分窓に何も入れず、concentration_5sec / concentration_window も記録しない。
+    // 閉じたら、5秒窓を空から作り直し、1分窓の確定時刻をキャリブレーションにかかった時間だけ後ろにずらす。
+    updateCalibrationPause(now) {
+      const calibrating = !!(window.gazeRegion && window.gazeRegion.isCalibrating && window.gazeRegion.isCalibrating());
+      if (calibrating) {
+        if (!this.calibrationPausedAt) this.calibrationPausedAt = now;
+        this.recentGazeData = [];
+        return true;
+      }
+      if (this.calibrationPausedAt) {
+        this.lastWindowUpdate += now - this.calibrationPausedAt;
+        this.lastTimestampRecord = now;
+        this.calibrationPausedAt = null;
+      }
+      return false;
+    }
+
     // 新しい集中度システム: 現在窓のスコアを計算
     calculateWindowScore() {
       if (this.stateHistory.length === 0) return 50;
@@ -4375,6 +4404,13 @@ function initializeVideoPlayer() {
       this.trackingInterval = setInterval(() => {
         this.updateFaceTracking();
         
+        // キャリブレーション画面が出ている間は、集中度を計算・記録しない（顔の追跡だけ続ける）
+        if (this.updateCalibrationPause(Date.now())) {
+          this.updateGauge();
+          this.updateDebugInfo();
+          return;
+        }
+
         // 新しい集中度システム: 5秒窓にデータ追加
         this.addGazeData();
         
