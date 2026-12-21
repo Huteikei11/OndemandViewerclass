@@ -28,7 +28,9 @@ class QuestionPopupTest < ActionDispatch::IntegrationTest
     assert_select ".video-player-container.question-popup-mode", count: 0
     assert_select ".video-player-container .side-panel #question-section"
     assert_select ".notes-section #note-textarea"
-    assert_select "video#video-player[controlslist]", count: 0
+    # 動画だけの全画面は従来どおり出す（ダウンロードとピクチャーインピクチャーはどちらの画面でも出さない）
+    assert_select "video#video-player[controlslist=nodownload]"
+    assert_select "video#video-player[disablepictureinpicture]"
     assert_includes response.body, "const QUESTION_POPUP = false;"
     # ナビバー・情報欄を細くする印は付かない（従来どおりの大きさ）
     assert_select "body.video-only-mode", count: 0
@@ -45,7 +47,8 @@ class QuestionPopupTest < ActionDispatch::IntegrationTest
       assert_select "##{id}", 1, "##{id} がない"
     end
     # 動画だけの全画面（ポップアップが隠れる）は出さない
-    assert_select "video#video-player[controlslist=nofullscreen]"
+    assert_select "video#video-player[controlslist='nodownload nofullscreen']"
+    assert_select "video#video-player[disablepictureinpicture]"
     assert_includes response.body, "const QUESTION_POPUP = true;"
     # 上のナビバーと動画の下の情報欄を細くして、動画に使える高さを広げる
     assert_select "body.video-only-mode"
