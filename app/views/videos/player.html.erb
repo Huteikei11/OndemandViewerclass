@@ -2944,6 +2944,9 @@ if (GAZE_CALIBRATION) {
 // 初回アクセス時のみ自動リロード
 if (!sessionStorage.getItem('videoPageLoaded')) {
   sessionStorage.setItem('videoPageLoaded', 'true');
+  // このあとすぐ読み込み直すので、このページでは記録を始めない
+  // （以前は読み込み直す前のページでも記録が始まり、0.2秒ほどの「再開＋終了」が毎回残っていた）
+  window.playerReloadPending = true;
   location.reload();
 }
 
@@ -2959,6 +2962,9 @@ if (typeof window.videoPlayerInitState === 'undefined') {
 
 // 初期化関数をグローバルスコープで定義
 function initializeVideoPlayer() {
+  // 読み込み直す直前のページでは何もしない
+  if (window.playerReloadPending) return;
+
   // 停止フラグがセットされている場合は中断
   if (window.videoPlayerInitState.shouldStop) {
     console.log('初期化が停止されました（ページ遷移中）');
@@ -5560,6 +5566,9 @@ function initializeVideoPlayer() {
     
     // タイムスタンプ記録システム
     addTimestamp(eventType, description, additionalData = {}) {
+      // ページを離れて破棄した記録係には、もう記録しない
+      // （以前は古い動画要素のイベントや離脱時の処理が、破棄後も古い記録に書き足していた）
+      if (this.destroyed) return;
       const currentTime = Date.now();
       const sessionElapsed = (currentTime - this.sessionStartTime) / 1000 + this.elapsedOffset; // 秒（累積）
       
@@ -5757,8 +5766,16 @@ function initializeVideoPlayer() {
       };
     }
     
+    // この記録係が保存しているセッションのID（自分の動画要素に持たせる。ページ移動後の別の動画要素は見ない）
+    currentSessionId() {
+      return (this.videoElement && this.videoElement.dataset && this.videoElement.dataset.sessionId) || '';
+    }
+
     saveSessionToServer(useBeacon = false) {
-      if (this.saveInProgress) {
+      // 破棄後は、破棄時の最後の送信（ビーコン）以外は送らない
+      if (this.destroyed && !useBeacon) return;
+      // ページ離脱時のビーコンは、途中の保存があっても必ず送る（以前はここで止まり、最後の記録が抜けていた）
+      if (this.saveInProgress && !useBeacon) {
         console.log('保存処理が既に実行中のためスキップ');
         return;
       }
@@ -5767,23 +5784,21 @@ function initializeVideoPlayer() {
       console.log('useBeacon:', useBeacon);
       console.log('timestampLog length:', this.timestampLog.length);
       
-      this.saveInProgress = true;
-      const data = this.prepareSessionData();
-      console.log('準備されたセッションデータ:', data);
-      
       // 初期化時に固定したvideoIdを使用（Turboナビゲーション後のURL参照混入を防ぐ）
       const videoId = this.videoId;
       console.log('videoId (固定):', videoId);
       
-      // videoIdが空または不正な場合は処理を中止
+      // videoIdが空または不正な場合は処理を中止（「保存中」にする前に止め、以後の保存が止まらないようにする）
       if (!videoId || videoId.trim() === '' || videoId === 'player') {
         console.error('videoIdを取得できません。セッション保存を中止します。');
         return;
       }
       
+      const data = this.prepareSessionData();
+      console.log('準備されたセッションデータ:', data);
+      
       // 再開セッションのIDを取得（あれば）
-      const videoPlayer = document.getElementById('video-player');
-      const resumeSessionId = videoPlayer?.dataset?.sessionId;
+      const resumeSessionId = this.currentSessionId();
       
       const payload = JSON.stringify({ 
         session_data: JSON.stringify(data),
@@ -5817,6 +5832,8 @@ function initializeVideoPlayer() {
         return;
       }
       
+      this.saveInProgress = true;
+      
       // 通常のfetch使用
       console.log(`送信先URL: /videos/${videoId}/management/save_session`);
       console.log('送信するデータ:', data);
@@ -5847,19 +5864,20 @@ function initializeVideoPlayer() {
           const videoId = this.videoId;
           const sessionKey = `active_session_${videoId}`;
           console.warn('[セッション] DBに存在しないセッションID。localStorageをクリアして再送します');
-          const staleSessionId = this.videoElement?.dataset?.sessionId;
+          const staleSessionId = this.currentSessionId();
           localStorage.removeItem(sessionKey);
           localStorage.removeItem(`session_elapsed_${videoId}`);
           if (staleSessionId) {
             localStorage.removeItem(`session_elapsed_${videoId}_${staleSessionId}`);
           }
           this.videoElement.dataset.sessionId = '';
-          this.elapsedOffset = 0;
-          this.sessionStartTime = Date.now();
-          this.lastActiveElapsed = 0;
+          // 見つからなかったセッションの経過時間は引き継がない。
+          // 以前は開始時刻ごと0に戻していたため、同じページの記録の途中で経過時間が 361秒→6秒 のように飛んでいた。
+          // ここではこのページの記録をまとめて0秒起点にそろえ直し、経過時間が途中で戻らないようにする。
+          this.rebaseElapsedToZero();
           // session_id を含まない新しいペイロードで再送
           const retryPayload = JSON.stringify({
-            session_data: JSON.stringify(data),
+            session_data: JSON.stringify(this.prepareSessionData()),
             session_id: null
           });
           return fetch(`/videos/${videoId}/management/save_session`, {
@@ -5900,6 +5918,20 @@ function initializeVideoPlayer() {
       });
     }
     
+    // 再開分の上乗せ（elapsedOffset）を外し、このページの記録を0秒起点にそろえる
+    rebaseElapsedToZero() {
+      const offset = this.elapsedOffset || 0;
+      if (offset > 0) {
+        this.timestampLog.forEach(entry => {
+          if (typeof entry.sessionElapsed === 'number') {
+            entry.sessionElapsed = Math.max(0, entry.sessionElapsed - offset);
+          }
+        });
+        this.lastActiveElapsed = Math.max(0, (this.lastActiveElapsed || 0) - offset);
+      }
+      this.elapsedOffset = 0;
+    }
+    
     saveToLocalStorageBackup(data) {
       try {
         const videoId = this.videoId;
@@ -5907,6 +5939,7 @@ function initializeVideoPlayer() {
         const backupData = {
           ...data,
           videoId: videoId,
+          sessionId: this.currentSessionId(), // 復旧時に同じセッションへ送るため
           saved: false,
           backupTime: Date.now()
         };
@@ -5938,7 +5971,15 @@ function initializeVideoPlayer() {
       const videoId = pathParts[pathParts.length - 2];
       this.videoId = videoId; // 固定する
       const sessionKey = `active_session_${videoId}`;
-      const savedSessionId = localStorage.getItem(sessionKey);
+      // 再開するセッションは、サーバーが描いた data-session-id（ログイン中のユーザーの、続きから見られるセッション）だけを使う。
+      // 以前は localStorage に残ったIDを優先していたため、消えたセッションや別のセッションを指して
+      // 「見つからない→作り直し」が起き、記録が別セッションに分かれたり経過時間が飛んだりしていた。
+      const savedSessionId = (this.videoElement.dataset.sessionId || '').trim();
+      if (savedSessionId) {
+        localStorage.setItem(sessionKey, savedSessionId);
+      } else {
+        localStorage.removeItem(sessionKey);
+      }
       
       let isRestoredSession = false; // セッション復元フラグ
       let previousSessionElapsed = 0; // 前回のセッション経過時間
@@ -5952,8 +5993,7 @@ function initializeVideoPlayer() {
       
       if (savedSessionId) {
         // localStorage に保存されたセッションIDがあれば使用
-        console.log('[再開機能] localStorage から保存済みセッションIDを復元:', savedSessionId);
-        this.videoElement.dataset.sessionId = savedSessionId;
+        console.log('[再開機能] サーバーが示した再開セッションを使用:', savedSessionId);
         isRestoredSession = true;
         
         // 前回の累積経過時間を復元（サーバー優先、localStorageをフォールバック）
@@ -6257,7 +6297,7 @@ function initializeVideoPlayer() {
       let isExiting = false;
       
       const saveOnExit = () => {
-        if (isExiting) return; // 重複実行を防ぐ
+        if (isExiting || this.destroyed) return; // 重複実行・破棄後の実行を防ぐ
         isExiting = true;
         
         this.addTimestamp('session_end', '学習セッション終了');
@@ -6276,7 +6316,7 @@ function initializeVideoPlayer() {
           const finalElapsed = this.lastActiveElapsed > 0 ?
             this.lastActiveElapsed :
             (Date.now() - this.sessionStartTime) / 1000 + this.elapsedOffset;
-          const currentSessionId = this.videoElement?.dataset?.sessionId;
+          const currentSessionId = this.currentSessionId();
           if (currentSessionId) {
             localStorage.setItem(`session_elapsed_${videoId}_${currentSessionId}`, finalElapsed.toString());
           }
@@ -6288,6 +6328,7 @@ function initializeVideoPlayer() {
             timestampLog: this.timestampLog,
             finalScore: this.displayScore,
             videoId: videoId,
+            sessionId: this.currentSessionId(), // 復旧時に同じセッションへ送るため
             saved: false // サーバー保存成功フラグ
           };
           localStorage.setItem('pendingSessionData', JSON.stringify(backupData));
@@ -6297,21 +6338,39 @@ function initializeVideoPlayer() {
         }
       };
       
-      // 複数のイベントで離脱を検知
-      window.addEventListener('beforeunload', saveOnExit);
-      window.addEventListener('pagehide', saveOnExit);
+      // 戻るボタンのキャッシュから同じページに戻ったときは、また離脱を記録できるようにする
+      const onPageShow = (event) => {
+        if (event.persisted) isExiting = false;
+      };
       
       // ブラウザタブの非表示化を検知
-      document.addEventListener('visibilitychange', () => {
+      const onVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
           this.saveSessionToServer(); // 非同期保存
         }
-      });
+      };
       
       // ブラウザフォーカス喪失を検知
-      window.addEventListener('blur', () => {
+      const onBlur = () => {
         this.saveSessionToServer(); // 非同期保存
-      });
+      };
+      
+      // 複数のイベントで離脱を検知
+      window.addEventListener('beforeunload', saveOnExit);
+      window.addEventListener('pagehide', saveOnExit);
+      window.addEventListener('pageshow', onPageShow);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('blur', onBlur);
+      
+      // Turbo でページを移動しても window は残るので、破棄時にこれらを外す。
+      // 外さないと古い記録係が後から「終了」を書き足したり、新しいページのセッションへ古い記録を送ったりする。
+      this.removeExitHandlers = () => {
+        window.removeEventListener('beforeunload', saveOnExit);
+        window.removeEventListener('pagehide', saveOnExit);
+        window.removeEventListener('pageshow', onPageShow);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('blur', onBlur);
+      };
       
       // 定期的な「生存確認」保存
       this.keepAliveInterval = setInterval(() => {
@@ -6320,8 +6379,12 @@ function initializeVideoPlayer() {
     }
 
     destroy() {
-      if (this.destroyed) return;
-      this.destroyed = true;
+      if (this.destroyed || this.destroying) return;
+      this.destroying = true;
+
+      // ページ離脱の処理を外す（Turbo 移動後に古い記録係が動かないように）
+      if (this.removeExitHandlers) this.removeExitHandlers();
+      clearTimeout(this.criticalSaveTimeout);
 
       // 全インターバルを停止
       clearInterval(this.trackingInterval);
@@ -6336,8 +6399,10 @@ function initializeVideoPlayer() {
       try { if (this.camera) this.camera.stop(); } catch (e) {}
       try { if (this.faceMesh) this.faceMesh.close(); } catch (e) {}
 
-      // セッション終了を記録して保存
+      // セッション終了を記録して保存（記録したら破棄済みにし、以後の記録・保存は受け付けない）
       this.addTimestamp('session_end', '学習セッション終了（ページ遷移）');
+      clearTimeout(this.criticalSaveTimeout);
+      this.destroyed = true;
       this.saveSessionToServer(true);
       this.saveSessionToServerSync();
 
@@ -6351,8 +6416,7 @@ function initializeVideoPlayer() {
         const videoId = this.videoId;
         
         // 再開セッションのIDを取得（あれば）
-        const videoPlayer = document.getElementById('video-player');
-        const resumeSessionId = videoPlayer?.dataset?.sessionId;
+        const resumeSessionId = this.currentSessionId();
         
         // セッションIDがあればクエリパラメータに追加
         let syncUrl = `/videos/${videoId}/management/save_session`;
@@ -6401,13 +6465,20 @@ function initializeVideoPlayer() {
             const pathParts = window.location.pathname.split('/');
             const currentVideoId = pathParts[pathParts.length - 2];
             if (data.videoId === currentVideoId) {
-              fetch(`/videos/${currentVideoId}/management/save_session`, {
+              // 控えを取ったときのセッションへ送る（同じ記録はサーバー側で重ならない）。
+              // 以前はセッションIDなしで送っていたため、前のページの記録がまるごと新しいセッションとして二重に作られていた。
+              const pendingSessionId = data.sessionId ? String(data.sessionId) : '';
+              let pendingUrl = `/videos/${currentVideoId}/management/save_session`;
+              if (pendingSessionId) {
+                pendingUrl += `?session_id=${encodeURIComponent(pendingSessionId)}`;
+              }
+              fetch(pendingUrl, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
                   'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content
                 },
-                body: JSON.stringify({ session_data: JSON.stringify({
+                body: JSON.stringify({ session_id: pendingSessionId || null, session_data: JSON.stringify({
                   sessionInfo: {
                     startTime: data.sessionStartTime,
                     endTime: data.sessionEndTime,
@@ -8320,15 +8391,47 @@ document.addEventListener('turbo:load', function() {
 });
 
 // ====== 再開機能イベントハンドラー ======
-document.addEventListener('DOMContentLoaded', function() {
-  setupResumeHandlers();
-  startSessionTracking();
-});
+// Turbo で動画ページを開くたびにこのスクリプトが実行されるので、登録は window ごとに1回だけにする
+// （以前は開くたびに増え、ページ離脱時の処理が何重にも走っていた）
+if (!window.resumeHandlersRegistered) {
+  window.resumeHandlersRegistered = true;
 
-document.addEventListener('turbo:render', function() {
-  setupResumeHandlers();
-  startSessionTracking();
-});
+  document.addEventListener('DOMContentLoaded', function() {
+    if (window.playerReloadPending) return;
+    setupResumeHandlers();
+    startSessionTracking();
+  });
+
+  document.addEventListener('turbo:render', function() {
+    if (window.playerReloadPending) return;
+    setupResumeHandlers();
+    startSessionTracking();
+  });
+
+  // ページ離脱時にセッションを一時停止（いま動いている記録係の値を送る）
+  window.addEventListener('beforeunload', function() {
+    const tracker = window.concentrationTracker;
+    if (!tracker || tracker.destroyed || !tracker.videoElement) return;
+    const sessionId = tracker.currentSessionId();
+    const videoTime = tracker.videoElement.currentTime || 0;
+    // 経過時間は、保存側と同じ「最後のイベント時点の累積経過時間」を送る。
+    // 以前は「このページを開いてからの秒数＋上乗せ」を別に数えていて、ページ移動のあとに
+    // 古いページの秒数（上乗せ0）が書き込まれ、次の再開の経過時間が 293秒→160秒 のように減っていた。
+    const sessionElapsed = tracker.lastActiveElapsed || 0;
+
+    console.log('[ページ離脱] セッション保存:', { videoTime, sessionElapsed, sessionId });
+
+    if (navigator.sendBeacon && sessionId && videoTime > 0) {
+      navigator.sendBeacon(
+        `/api/sessions/${sessionId}/deactivate`,
+        JSON.stringify({
+          video_time: videoTime,
+          session_elapsed: sessionElapsed
+        })
+      );
+    }
+  });
+}
 
 // セッション追跡と保存
 function startSessionTracking() {
@@ -8338,12 +8441,14 @@ function startSessionTracking() {
     return;
   }
 
+  // 同じ動画要素に二重に付けない
+  if (videoPlayer.dataset.sessionTrackingStarted === 'true') return;
+  videoPlayer.dataset.sessionTrackingStarted = 'true';
+
   console.log('[セッション記録] 開始');
   
-  // セッション情報を取得する関数（resumePanel → video要素の順で確認）
+  // セッション情報を取得する関数（記録係と同じ video 要素のIDを使う）
   const getSessionId = () => {
-    const resumePanel = document.getElementById('resume-panel');
-    if (resumePanel?.dataset?.sessionId) return resumePanel.dataset.sessionId;
     return videoPlayer?.dataset?.sessionId || null;
   };
 
@@ -8370,27 +8475,7 @@ function startSessionTracking() {
       lastSaveTime = currentTime;
     }
   });
-
-  // ページ離脱時にセッションを一時停止
-  window.addEventListener('beforeunload', function() {
-    const videoTime = videoPlayer.currentTime;
-    const sessionElapsed = Math.floor((Date.now() - sessionStartTime) / 1000) +
-      (window.concentrationTracker?.elapsedOffset || 0); // 累積経過時間
-    const sessionId = getSessionId();
-    
-    console.log('[ページ離脱] セッション保存:', { videoTime, sessionElapsed, sessionId });
-    
-    // keep-aliveを使って非同期でセッションを保存
-    if (navigator.sendBeacon && sessionId && videoTime > 0) {
-      navigator.sendBeacon(
-        `/api/sessions/${sessionId}/deactivate`,
-        JSON.stringify({
-          video_time: videoTime,
-          session_elapsed: sessionElapsed
-        })
-      );
-    }
-  });
+  // ページ離脱時の一時停止（deactivate）は、上の window への登録（1回だけ）で行う
 }
 
 function setupResumeHandlers() {
@@ -8477,13 +8562,10 @@ function setupResumeHandlers() {
     // 動画の準備ができ次第、自動で前回の位置にシーク
     function doAutoResume() {
       videoPlayer.currentTime = resumeTime;
-      videoPlayer.dataset.sessionId = sessionId;
-
-      // ConcentrationTrackerの累積経過時間をresumePanelの値で更新
-      const resumeElapsed = parseFloat(resumePanel.dataset.resumeElapsed || 0);
-      if (resumeElapsed > 0 && window.concentrationTracker) {
-        window.concentrationTracker.elapsedOffset = resumeElapsed;
-        console.log('[再開機能] concentrationTracker.elapsedOffset 更新:', resumeElapsed.toFixed(1) + '秒');
+      // セッションIDと経過時間の上乗せは、記録係が初期化時にサーバーの値（同じセッション）から決める。
+      // 以前はここで記録の途中に上乗せを入れていたため、経過時間が 1秒→320秒 のように飛んでいた。
+      if (!videoPlayer.dataset.sessionId) {
+        videoPlayer.dataset.sessionId = sessionId;
       }
 
       activateSession(sessionId);

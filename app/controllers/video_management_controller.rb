@@ -786,15 +786,18 @@ class VideoManagementController < ApplicationController
         learning_session = current_user.learning_sessions.find(params[:session_id])
         Rails.logger.info "既存セッションを使用: #{learning_session.id}"
       else
-        # セッションIDが提供されていない場合は、find_or_create_byで新規作成
-        learning_session = LearningSession.find_or_create_by(
-          user: current_user,
-          video: @video,
-          session_start_time: Time.at(session_info["startTime"] / 1000)
-        ) do |ls|
-          ls.session_data = session_info
-          ls.total_events = 0
-        end
+        # セッションIDが提供されていない場合: すでに同じ記録が入っているセッションがあればそこへ足し、
+        # なければ find_or_create_by で新規作成する。
+        # （前のページの控えの再送など、同じ記録が開始時刻だけで別セッションとして二重に作られるのを防ぐ）
+        learning_session = SessionEventKeys.session_holding_events(current_user, @video, timestamp_log) ||
+          LearningSession.find_or_create_by(
+            user: current_user,
+            video: @video,
+            session_start_time: Time.at(session_info["startTime"] / 1000)
+          ) do |ls|
+            ls.session_data = session_info
+            ls.total_events = 0
+          end
       end
 
       # セッション終了時刻と最終スコアを更新

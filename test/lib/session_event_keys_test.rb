@@ -44,4 +44,17 @@ class SessionEventKeysTest < Minitest::Test
     assert_nil SessionEventKeys.ms_from_client(nil)
     assert_nil SessionEventKeys.ms_from_client("abc")
   end
+
+  def test_holding_keys_skip_session_end_and_bad_rows
+    log = [
+      { "timestamp" => 1765766400100, "eventType" => "session_end" },
+      { "timestamp" => "x", "eventType" => "video_play" },
+      "not a hash",
+      { "timestamp" => 1765766400200, "eventType" => "session_resumed" },
+      { "timestamp" => 1765766400300.4, "eventType" => "test_init" }
+    ]
+    assert_equal [ [ 1765766400200, "session_resumed" ], [ 1765766400300, "test_init" ] ], SessionEventKeys.holding_keys(log)
+    assert_equal [], SessionEventKeys.holding_keys(nil)
+    assert_equal 1, SessionEventKeys.holding_keys(log, sample: 1).size
+  end
 end
