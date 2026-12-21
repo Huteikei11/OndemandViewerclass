@@ -887,9 +887,6 @@ class VideoManagementController < ApplicationController
         Rails.logger.info "#{new_events.length}件の新しいタイムスタンプイベントを保存しました"
       end
 
-      # イベント数は、このページで送った件数ではなく、セッションに入っている件数にする
-      # （再開したセッションでは、送られてくる記録はそのページの分だけなので、以前は最後のページの件数になっていた）
-      learning_session.update_column(:total_events, learning_session.timestamp_events.count)
 
       render json: { success: true, session_id: learning_session.id }
     rescue ActiveRecord::RecordNotFound => e
