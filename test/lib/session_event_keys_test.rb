@@ -115,4 +115,26 @@ class SessionEventKeysTest < Minitest::Test
     assert_in_delta 30.0, SessionEventKeys.active_seconds(rows), 0.001
     assert_nil SessionEventKeys.active_seconds([])
   end
+  def test_active_seconds_skips_calibration
+    rows = [
+      [ t(0), "session_start" ], [ t(0), "calibration_open" ], [ t(60_000), "calibration_close" ],
+      [ t(70_000), "video_play" ], [ t(100_000), "session_end" ]
+    ]
+    assert_in_delta 40.0, SessionEventKeys.active_seconds(rows), 0.001
+  end
+
+  def test_active_seconds_redo_calibration_and_unclosed
+    rows = [
+      [ t(0), "session_start" ], [ t(30_000), "calibration_open" ], [ t(40_000), "calibration_close" ],
+      [ t(50_000), "session_end" ],
+      [ t(60_000), "session_resumed" ], [ t(65_000), "calibration_open" ], [ t(80_000), "session_end" ]
+    ]
+    # 1ページ目 50-10=40、2ページ目 20-15=5
+    assert_in_delta 45.0, SessionEventKeys.active_seconds(rows), 0.001
+  end
+
+  def test_active_seconds_same_ms_open_before_start
+    rows = [ [ t(0), "calibration_open" ], [ t(0), "session_start" ], [ t(20_000), "calibration_close" ], [ t(30_000), "session_end" ] ]
+    assert_in_delta 10.0, SessionEventKeys.active_seconds(rows), 0.001
+  end
 end

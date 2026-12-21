@@ -55,6 +55,20 @@ class VideosController < ApplicationController
       {}.to_json
     end
 
+    # 視聴完了ボタンの視聴範囲を、再開前のページで再生した分も合わせて数えるため、
+    # 同じセッションの session_end / watch_complete に残した範囲（watchedRanges）を合わせて渡す
+    @resume_watched_ranges = nil
+    if @resume_session && @video.watch_complete_button?
+      begin
+        @resume_watched_ranges = WatchCoverage.merge(
+          @resume_session.timestamp_events.where(event_type: %w[session_end watch_complete]).pluck(:additional_data)
+        )
+      rescue => e
+        Rails.logger.warn "⚠️ 視聴範囲の読み込みに失敗: #{e.message}"
+        @resume_watched_ranges = nil
+      end
+    end
+
     Rails.logger.info "[再開機能] コントローラー実行 - ユーザー: #{current_user.id}, 動画: #{@video.id}"
     Rails.logger.info "[再開機能] @resume_session: #{@resume_session.present?}"
     if @resume_session

@@ -27,29 +27,43 @@ module SessionEventKeys
   # 記録がある時間の合計（秒）。rows は [時刻, イベント種別] の配列。
   # 開いていたページごとに「開いた（session_start / session_resumed）〜離れた（session_end）」を足す。
   # 離れた記録がないページは、次のページを開く直前の最後のイベントまで。どこにも属さない session_end（重複など）は無視する。
+  # キャリブレーション画面が開いていた間（calibration_open〜calibration_close）は数えない。
+  # 閉じた記録がないまま離れたページは、そのページの終わりまでをキャリブレーションとみなす。
   def active_seconds(rows)
-    rows = rows.reject { |t, _| t.nil? }.sort_by(&:first)
+    # 同じ時刻なら、ページを開いた記録を先にする（同じミリ秒に calibration_open が入ることがあるため）
+    rows = rows.reject { |t, _| t.nil? }.sort_by { |t, type| [ t, SEGMENT_START_EVENTS.include?(type) ? 0 : 1 ] }
     return nil if rows.empty?
 
     total = 0.0
     open_from = nil
+    calib_from = nil
     last_t = nil
+    close_segment = lambda do |end_t|
+      total += end_t - open_from
+      total -= end_t - calib_from if calib_from && calib_from < end_t
+      open_from = nil
+      calib_from = nil
+    end
     rows.each do |t, type|
       if SEGMENT_START_EVENTS.include?(type)
-        total += last_t - open_from if open_from
+        close_segment.call(last_t) if open_from
+        calib_from = nil
         open_from = t
       elsif type == "session_end"
-        if open_from
-          total += t - open_from
-          open_from = nil
-        end
+        close_segment.call(t) if open_from
       else
         open_from ||= t
+        if type == "calibration_open"
+          calib_from ||= t
+        elsif type == "calibration_close" && calib_from
+          total -= t - calib_from
+          calib_from = nil
+        end
       end
       last_t = t
     end
-    total += last_t - open_from if open_from
-    total.to_f
+    close_segment.call(last_t) if open_from
+    [ total, 0.0 ].max.to_f
   end
 
   # 次に再開する位置と累積経過時間を、届いた記録から決める。[動画の位置, 経過時間] を返す。

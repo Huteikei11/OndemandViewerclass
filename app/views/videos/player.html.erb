@@ -332,7 +332,8 @@
              data-session-id="<%= @resume_session&.id %>"
              data-resume-time="<%= @resume_session&.last_video_time_value || 0 %>"
              data-can-resume="<%= @resume_session&.can_resume? || false %>"
-             data-latest-session="<%= @latest_session_json %>">
+             data-latest-session="<%= @latest_session_json %>"
+             data-watched-ranges="<%= @resume_watched_ranges %>">
         <source src="<%= url_for(@video.video_file) %>" type="<%= @video.video_file.content_type %>">
         Your browser does not support the video tag.
       </video>
@@ -1765,7 +1766,7 @@ if (RECORD_GAZE) {
       const vel   = t.gazeVelocity || { x: null, y: null };
       buffer.push({
         t:  now,
-        se: round((now - t.sessionStartTime) / 1000 + (t.elapsedOffset || 0), 3),
+        se: round(typeof t.elapsedNow === 'function' ? t.elapsedNow(now) : (now - t.sessionStartTime) / 1000 + (t.elapsedOffset || 0), 3),
         vt: video ? round(video.currentTime, 3) : null,
         gx: round(t.gazeX, 3),
         gy: round(t.gazeY, 3),
@@ -2897,6 +2898,10 @@ if (GAZE_CALIBRATION) {
       const video = document.getElementById('video-player');
       if (video && !video.paused) video.pause();
       fullCalibrationOpen = true;
+      // 記録係の経過時間をキャリブレーションの間だけ止める（最初の画面は記録係ができる前に開くので、記録係の初期化時に見る）
+      if (window.concentrationTracker && typeof window.concentrationTracker.calibrationClockChanged === 'function') {
+        window.concentrationTracker.calibrationClockChanged(true);
+      }
       overlay.style.display = 'block';
       showPanel(intro.dataset.original, { label: '開始', action: runCalibration }, { label: 'スキップ', action: closeOverlay }, true);
       watchCamera();
@@ -2905,6 +2910,9 @@ if (GAZE_CALIBRATION) {
     function closeOverlay() {
       clearInterval(cameraTimer);
       fullCalibrationOpen = false;
+      if (window.concentrationTracker && typeof window.concentrationTracker.calibrationClockChanged === 'function') {
+        window.concentrationTracker.calibrationClockChanged(false);
+      }
       overlay.style.display = 'none';
     }
 
@@ -5570,7 +5578,7 @@ function initializeVideoPlayer() {
       // （以前は古い動画要素のイベントや離脱時の処理が、破棄後も古い記録に書き足していた）
       if (this.destroyed) return;
       const currentTime = Date.now();
-      const sessionElapsed = (currentTime - this.sessionStartTime) / 1000 + this.elapsedOffset; // 秒（累積）
+      const sessionElapsed = this.elapsedNow(currentTime); // 秒（累積。キャリブレーション画面の間は止まる）
       
       // 常にDOMから最新要素を取得（キャッシュ参照が古い場合にvideo_time=0になるのを防ぐ）
       const currentVideoElement = document.getElementById('video-player') || this.videoElement;
@@ -5579,7 +5587,12 @@ function initializeVideoPlayer() {
         console.log('videoElement初回取得:', this.videoElement ? 'Success' : 'Failed');
       }
 
-      const videoTime = currentVideoElement ? currentVideoElement.currentTime : 0;
+      let videoTime = currentVideoElement ? currentVideoElement.currentTime : 0;
+      // 再開したページで、続きの位置への自動シークがまだ終わっていない間（動画の読み込み待ち）は、
+      // 動画の位置を続きの位置として記録する（以前は 0.0 と記録され、グラフに0秒への線が出ていた）
+      if (this.pendingResumeVideoTime > 0 && videoTime < 0.5) {
+        videoTime = this.pendingResumeVideoTime;
+      }
       
       // デバッグログ：特にメモ入力時のvideo_timeを確認
       if (eventType.includes('note') || eventType.includes('interaction')) {
@@ -5607,6 +5620,21 @@ function initializeVideoPlayer() {
       //   位置・経過時間まで戻ってから再開していた）
       const playingAtEnd = eventType === 'session_end' && this.isVideoPlaying(currentVideoElement);
       if (playingAtEnd) timestampEntry.playingAtEnd = true;
+      // 止まっている状態で離れたときは、経過時間を最後の操作の時点のままにする（離れるまで放置していた時間は数えない）。
+      // 以前はここだけ放置の時間まで進み、次に開いたときの session_resumed で経過時間が戻って見えた
+      if (eventType === 'session_end' && !playingAtEnd && this.lastActiveElapsed > 0 && this.lastActiveElapsed < sessionElapsed) {
+        timestampEntry.sessionElapsed = this.lastActiveElapsed;
+      }
+
+      // 視聴完了ボタンのある動画では、ページを離れるときにここまで再生した範囲を残す（再開後もセッション全体で数えるため）
+      if (eventType === 'session_end' && currentVideoElement && typeof currentVideoElement.__watchedRanges === 'function') {
+        try {
+          const ranges = currentVideoElement.__watchedRanges();
+          if (ranges) timestampEntry.watchedRanges = ranges;
+        } catch (e) {
+          console.warn('[視聴範囲] 取得に失敗:', e);
+        }
+      }
 
       this.timestampLog.push(timestampEntry);
 
@@ -5781,9 +5809,35 @@ function initializeVideoPlayer() {
     // いまの時点の累積経過時間。再生中なら現在時刻まで、止まっていれば最後のイベント時点まで
     activeElapsedNow() {
       if (this.isVideoPlaying()) {
-        return (Date.now() - this.sessionStartTime) / 1000 + this.elapsedOffset;
+        return this.elapsedNow(Date.now());
       }
       return this.lastActiveElapsed || 0;
+    }
+
+    // 経過時間（秒、再開分の上乗せ込み）。キャリブレーション画面が出ていた時間は数えない
+    // （以前はキャリブレーションの間も進み、最初の1分ほどが経過時間・学習時間に入っていた）
+    elapsedNow(now) {
+      let paused = this.calibPausedMs || 0;
+      if (this.calibClockStart) paused += Math.max(0, now - this.calibClockStart);
+      return (now - this.sessionStartTime - paused) / 1000 + (this.elapsedOffset || 0);
+    }
+
+    // キャリブレーション画面（最初・やり直し）が開いた/閉じたときに呼ばれる。開いている間は経過時間を止め、
+    // 学習時間から外せるよう calibration_open / calibration_close を記録する
+    calibrationClockChanged(open) {
+      if (this.destroyed) return;
+      const now = Date.now();
+      if (open && !this.calibClockStart) {
+        this.addTimestamp('calibration_open', 'キャリブレーション画面を開いた');
+        this.calibClockStart = now;
+      } else if (!open && this.calibClockStart) {
+        const ms = Math.max(0, now - this.calibClockStart);
+        this.calibPausedMs = (this.calibPausedMs || 0) + ms;
+        this.calibClockStart = null;
+        this.addTimestamp('calibration_close', 'キャリブレーション画面を閉じた', {
+          calibrationSeconds: Number((ms / 1000).toFixed(1))
+        });
+      }
     }
 
     currentSessionId() {
@@ -5981,6 +6035,9 @@ function initializeVideoPlayer() {
       this.elapsedOffset = 0;
       this.lastActiveElapsed = 0;
       this.sessionStartTime = Date.now();
+      this.calibPausedMs = 0;
+      this.calibClockStart = null;
+      this.pendingResumeVideoTime = 0;
       this.lastVideoTime = 0;
       this.videoState = 'stopped';
       this.lastPlaybackRate = 1.0;
@@ -6057,6 +6114,19 @@ function initializeVideoPlayer() {
       
       this.videoElement.addEventListener('seeked', () => {
         const currentTime = this.videoElement.currentTime;
+
+        // 再開・読み込み直しで続きの位置へ自動で移ったときは、スキップとして数えない
+        // （以前は「0秒→続きの位置」のスキップとして記録され、スキップ回数やグラフに出ていた）
+        this.pendingResumeVideoTime = 0; // 位置が決まったので、以後は動画の実際の位置を記録する
+        const autoTarget = parseFloat(this.videoElement.dataset.autoSeekTarget);
+        if (this.videoElement.dataset.autoSeekTarget !== undefined) {
+          delete this.videoElement.dataset.autoSeekTarget; // 最初の1回だけ見る
+          if (isFinite(autoTarget) && Math.abs(currentTime - autoTarget) < 1) {
+            this.lastVideoTime = currentTime;
+            return;
+          }
+        }
+
         const timeDiff = Math.abs(currentTime - this.lastVideoTime);
         
         if (timeDiff > 2) { // 2秒以上のスキップ
@@ -6104,13 +6174,30 @@ function initializeVideoPlayer() {
         console.log('[セッション管理] session_start イベントを記録しました（新規セッション）');
       } else {
         // 復元セッション: session_resumed を記録（タイムスタンプカウントは継続）
-        this.addTimestamp('session_resumed', '学習セッション再開', {
+        // 動画時間は続きの位置（前のページを離れた位置）にする。この時点では自動シーク前で 0 のことが多く、
+        // 以前は 0.0 と記録されていた
+        const resumeData = {
           prevSessionElapsedTime: previousSessionElapsed.toFixed(1),
           resumedAt: new Date(this.sessionStartTime).toISOString()
-        });
+        };
+        const resumeVideoTime = parseFloat(this.videoElement.dataset.resumeTime || '0');
+        if (isFinite(resumeVideoTime) && resumeVideoTime > 0 && this.videoElement.currentTime < 0.5) {
+          this.pendingResumeVideoTime = resumeVideoTime; // 自動シークが終わるまで、記録する動画の位置はこの値
+          resumeData.resumeVideoTime = resumeVideoTime;
+        }
+        this.addTimestamp('session_resumed', '学習セッション再開', resumeData);
         console.log('[セッション管理] session_resumed イベントを記録しました（既存セッション復元）', {
           previousSessionTime: previousSessionElapsed
         });
+      }
+
+      // 最初のキャリブレーション画面は記録係ができる前に開くので、ここで開いているか見て経過時間を止める
+      try {
+        if (window.gazeRegion && typeof window.gazeRegion.isCalibrating === 'function' && window.gazeRegion.isCalibrating()) {
+          this.calibrationClockChanged(true);
+        }
+      } catch (e) {
+        console.warn('[キャリブレーション] 状態の確認に失敗:', e);
       }
     }
     
@@ -6156,7 +6243,7 @@ function initializeVideoPlayer() {
       const eventCountEl = document.getElementById('event-count');
       
       if (sessionDurationEl) {
-        const sessionElapsed = (Date.now() - this.sessionStartTime) / 1000;
+        const sessionElapsed = this.elapsedNow(Date.now()) - (this.elapsedOffset || 0);
         sessionDurationEl.textContent = this.formatTime(sessionElapsed);
       }
       
@@ -6334,7 +6421,7 @@ function initializeVideoPlayer() {
           // 累積経過時間をlocalStorageに保存（session_end 時のアイドル時間を除外）
           const finalElapsed = this.lastActiveElapsed > 0 ?
             this.lastActiveElapsed :
-            (Date.now() - this.sessionStartTime) / 1000 + this.elapsedOffset;
+            this.elapsedNow(Date.now());
           const currentSessionId = this.currentSessionId();
           if (currentSessionId) {
             localStorage.setItem(`session_elapsed_${videoId}_${currentSessionId}`, finalElapsed.toString());
@@ -7188,10 +7275,46 @@ function initializeVideoPlayer() {
     video.addEventListener('ended', function() { reachedEnd = true; maybeShow(); });
     video.addEventListener('loadedmetadata', maybeShow);
 
+    // 秒の集まり ⇔ "0-14,20-35"
+    function encodeRanges(set) {
+      const arr = Array.from(set).sort(function(a, b) { return a - b; });
+      const out = [];
+      let i = 0;
+      while (i < arr.length) {
+        let j = i;
+        while (j + 1 < arr.length && arr[j + 1] === arr[j] + 1) j++;
+        out.push(i === j ? String(arr[i]) : arr[i] + '-' + arr[j]);
+        i = j + 1;
+      }
+      return out.join(',');
+    }
+    function addRanges(str) {
+      String(str || '').split(',').forEach(function(part) {
+        const m = /^(\d{1,6})(?:-(\d{1,6}))?$/.exec(part.trim());
+        if (!m) return;
+        const a = parseInt(m[1], 10);
+        const b = Math.min(parseInt(m[2] || m[1], 10), 6 * 60 * 60 - 1);
+        for (let s = a; s <= b; s++) watchedSeconds.add(s);
+      });
+    }
+
+    // 再開したページなら、同じセッションの前のページで再生した範囲を先に入れておく
+    // （以前は、このページを開いてから再生した分しか数えていなかった）
+    let priorSeconds = 0;
+    if ((video.dataset.sessionId || '').trim()) {
+      try { addRanges(video.dataset.watchedRanges); } catch (e) { watchedSeconds.clear(); }
+      priorSeconds = watchedSeconds.size;
+    }
+    // 記録係がページを離れるとき（session_end）に、ここまでの範囲を残せるようにする
+    video.__watchedRanges = function() { return encodeRanges(watchedSeconds); };
+
     function watchedRatio() {
       const d = videoDuration();
       if (!d) return null;
-      return Math.min(1, watchedSeconds.size / Math.ceil(d));
+      let n = 0;
+      const limit = Math.ceil(d);
+      watchedSeconds.forEach(function(s) { if (s < limit) n++; });
+      return Math.min(1, n / limit);
     }
 
     // 視聴後テストのURL。識別用の項目名があり、セッション番号が決まっているときだけ事前入力する（名前・メールは渡さない）
@@ -7233,7 +7356,9 @@ function initializeVideoPlayer() {
         videoDuration: d === null ? null : Number(d.toFixed(1)),
         maxVideoTime: Number(maxVideoTime.toFixed(1)),
         reachedEnd: reachedEnd,
-        coverageScope: 'this_page_load' // 再読み込み・再開より前の再生は含まない
+        watchedRanges: encodeRanges(watchedSeconds),
+        priorPageSeconds: priorSeconds,
+        coverageScope: 'session' // 再読み込み・再開より前のページで再生した分も含む
       });
       btn.disabled = true;
       btn.textContent = '視聴完了を記録しました';
@@ -7406,6 +7531,7 @@ function initializeVideoPlayer() {
       console.log('保存された再生位置を復元します:', resumePosition);
       
       videoPlayer.addEventListener('loadedmetadata', function restorePosition() {
+        videoPlayer.dataset.autoSeekTarget = String(resumePosition); // 記録係がスキップとして数えないための目印
         videoPlayer.currentTime = resumePosition;
         videoPlayer.removeEventListener('loadedmetadata', restorePosition);
         
@@ -8581,6 +8707,7 @@ function setupResumeHandlers() {
 
     // 動画の準備ができ次第、自動で前回の位置にシーク
     function doAutoResume() {
+      videoPlayer.dataset.autoSeekTarget = String(resumeTime); // 記録係がスキップとして数えないための目印
       videoPlayer.currentTime = resumeTime;
       // セッションIDと経過時間の上乗せは、記録係が初期化時にサーバーの値（同じセッション）から決める。
       // 以前はここで記録の途中に上乗せを入れていたため、経過時間が 1秒→320秒 のように飛んでいた。
