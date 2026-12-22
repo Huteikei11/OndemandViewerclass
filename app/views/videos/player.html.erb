@@ -1969,7 +1969,7 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
   }
   function updateTab() {
     const done = answered();
-    tab.querySelector('.question-tab-main').textContent = done ? '問題（回答済み）' : '問題（未回答）';
+    tab.querySelector('.question-tab-main').textContent = done ? '問題に戻る（回答済み）' : '問題に戻る（未回答）';
     tab.classList.toggle('is-answered', done);
     tab.classList.toggle('is-unanswered', !done);
     tab.setAttribute('aria-label', (done ? '回答済みの問題' : '未回答の問題') + 'を開く');
