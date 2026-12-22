@@ -470,6 +470,7 @@
         </div>
 
         <div class="question-display" id="question-display" style="display: none;">
+          <div class="alert alert-warning py-2 mb-2 question-hold-note" id="question-hold-note" style="display: none;">次の問題が来ました。先にこの問題に答えてね</div>
           <div class="question-text" id="question-text"></div>
           
           <div class="question-form" id="true-false-form" style="display: none;">
@@ -1653,6 +1654,7 @@
   /* 「たたむ」: 問題文が出ている間だけ。たたむと問題欄を隠し、画面の右端に縦長のタブだけ残す（押すと元の位置・大きさで開く） */
   .question-collapse-btn { display: none; }
   .question-popup-mode .side-panel.is-revealed .question-collapse-btn { display: inline-block; }
+  .question-popup-mode .side-panel.is-revealed.is-answered .question-collapse-btn { display: none; } /* 回答後はたためない */
   .question-popup-mode .side-panel.is-collapsed .question-section { display: none; }
   .question-tab { display: none; }
   .question-popup-mode .side-panel.is-open.is-revealed.is-collapsed .question-tab {
@@ -1972,13 +1974,15 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
     tab.classList.toggle('is-unanswered', !done);
     tab.setAttribute('aria-label', (done ? '回答済みの問題' : '未回答の問題') + 'を開く');
   }
-  function setCollapsed(collapse) {
+  function setCollapsed(collapse, reason) {
+    if (collapse && answered()) return; // 回答後のウインドウはたためない
     if (collapse === panel.classList.contains('is-collapsed')) return;
     panel.classList.toggle('is-collapsed', collapse);
     updateTab();
     if (window.concentrationTracker) {
       window.concentrationTracker.addTimestamp(collapse ? 'question_collapse' : 'question_expand',
-        collapse ? '問題をたたんだ' : '問題を開いた', { questionId: currentQuestionId(), answered: answered() });
+        collapse ? '問題をたたんだ' : (reason === 'hold' ? '問題を開いた（次の問題が来たため）' : '問題を開いた'),
+        { questionId: currentQuestionId(), answered: answered(), via: reason || 'button' });
     }
     try { (collapse ? tab : collapseBtn).focus({ preventScroll: true }); } catch (e) {}
   }
@@ -1995,6 +1999,7 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
     }
     // 問題を閉じた・次の問題に移ったら、たたんだ状態は解く（記録は question_close などで残る）
     if (!revealed && panel.classList.contains('is-collapsed')) panel.classList.remove('is-collapsed');
+    panel.classList.toggle('is-answered', revealed && answered());
     updateTab();
     if (open === panel.classList.contains('is-open')) return;
     panel.classList.toggle('is-open', open);
@@ -7544,8 +7549,10 @@ function initializeVideoPlayer() {
 
   let activeQuestion = null;
   let questionCloseTimer = null; // 問題を閉じるタイマーID（回答の送信に失敗したときだけ使う）
+  let heldQuestion = null; // 未回答の問題を出している間に時刻が来て、後で出す次の問題
   let questionAnsweredAt = null; // 回答結果を表示した時刻（「動画に戻る」までの時間の記録用）
   const questionBackBtn = document.getElementById('question-back-btn');
+  const questionHoldNote = document.getElementById('question-hold-note');
   let videoCheckInterval;
   let questionIndicatorTimeout;
   let questionStartTime = null; // 質問表示開始時間を記録
@@ -7779,10 +7786,16 @@ function initializeVideoPlayer() {
         videoPlayer.pause();
         return;
       }
+      // 次の問題を預けている間は、前の問題に答えるまで再生させない
+      if (heldQuestion && activeQuestion && !activeQuestion.submitted) {
+        videoPlayer.pause();
+        return;
+      }
       // 回答済みの問題を出したまま動画側で再生したら、「動画に戻る」と同じく問題を閉じる
-      // （開いたままだと次の問題が出なくなるため）
+      // （開いたままだと次の問題が出なくなるため）。預けていた問題があればそれを出す
       if (activeQuestion && activeQuestion.submitted) {
         closeAnsweredQuestion('video_play');
+        if (presentHeldQuestion()) return;
       }
       checkVideoTime(); // 即座にチェック（再入防止フラグで保護されている）
     });
@@ -7929,10 +7942,19 @@ function initializeVideoPlayer() {
           }
           
           // 回答済みの問題を出したまま再生していて次の問題の時刻に来たら、前の問題を閉じてから次を出す
+          // （次の問題を預けて回答を待っているときは、結果と解説を読んで「動画に戻る」を押すまで閉じない）
           if (activeQuestion && activeQuestion.submitted && pendingQuestion === null &&
+              !heldQuestion && !videoPlayer.paused &&
               currentTime >= question.time_position &&
               currentTime <= question.time_position + 2.0) {
             closeAnsweredQuestion('next_question');
+          }
+          // 未回答の問題を出したまま次の問題の時刻に来たら、動画を止めて前の問題に先に答えてもらう（次の問題は預けて後で出す）
+          if (activeQuestion && !activeQuestion.submitted && pendingQuestion === null &&
+              currentTime >= question.time_position &&
+              currentTime <= question.time_position + 2.0) {
+            holdNextQuestion(question);
+            break;
           }
 
           if (currentTime >= question.time_position && 
@@ -7940,44 +7962,7 @@ function initializeVideoPlayer() {
               activeQuestion === null &&
               pendingQuestion === null) {
             
-            // 🚨 最優先：フラグを即座に設定（他の処理より前に実行）
-            question.shown = true;
-            shownQuestions[question.id] = true;
-            lastShownQuestionId = question.id;
-            saveShownFlag(question.id);
-            
-            console.log('問題検出:', question);
-            console.log('現在の時間:', currentTime, '問題時間:', question.time_position);
-            console.log('時間差:', currentTime - question.time_position);
-            console.log('問題ID', question.id, 'を表示済みとしてマークしました');
-            
-            // Hide the indicator
-            questionIndicator.style.display = 'none';
-            if (questionIndicatorTimeout) {
-              clearTimeout(questionIndicatorTimeout);
-            }
-            try {
-              videoPlayer.pause();
-              const presentQuestion = () => {
-                if (QUESTION_REVEAL_MODE) {
-                  showQuestionPrompt(question); // 新方式: ボタン押下後に問題を表示
-                } else {
-                  questionReactionTime = null;  // 従来方式: すぐに問題を表示
-                  showQuestion(question);
-                }
-              };
-              // 姿勢が大きく変わっていれば、出題の前に視線を合わせ直す（オプション）。反応時間はその後から測る
-              if (window.gazeRegion && window.gazeRegion.maybeRecalibrate) {
-                window.gazeRegion.maybeRecalibrate(presentQuestion);
-              } else {
-                presentQuestion();
-              }
-              console.log('動画を一時停止しました');
-            } catch (error) {
-              console.error('問題表示中にエラーが発生しました:', error);
-              // エラーが発生した場合はshownフラグをリセット
-              question.shown = false;
-            }
+            triggerQuestion(question);
             break;
           }
         }
@@ -8003,6 +7988,77 @@ function initializeVideoPlayer() {
       return div.innerHTML;
     }
     
+    // 問題時刻に来た問題を出す（動画を止めて「問題を表示」ボタン、または問題をすぐ表示）
+    function triggerQuestion(question) {
+      const currentTime = videoPlayer.currentTime;
+      if (heldQuestion && heldQuestion.id === question.id) {
+        heldQuestion = null;
+        if (questionHoldNote) questionHoldNote.style.display = 'none';
+      }
+      // 🚨 最優先：フラグを即座に設定（他の処理より前に実行）
+      question.shown = true;
+      shownQuestions[question.id] = true;
+      lastShownQuestionId = question.id;
+      saveShownFlag(question.id);
+    
+      console.log('問題検出:', question);
+      console.log('現在の時間:', currentTime, '問題時間:', question.time_position);
+      console.log('時間差:', currentTime - question.time_position);
+      console.log('問題ID', question.id, 'を表示済みとしてマークしました');
+    
+      // Hide the indicator
+      questionIndicator.style.display = 'none';
+      if (questionIndicatorTimeout) {
+        clearTimeout(questionIndicatorTimeout);
+      }
+      try {
+        videoPlayer.pause();
+        const presentQuestion = () => {
+          if (QUESTION_REVEAL_MODE) {
+            showQuestionPrompt(question); // 新方式: ボタン押下後に問題を表示
+          } else {
+            questionReactionTime = null;  // 従来方式: すぐに問題を表示
+            showQuestion(question);
+          }
+        };
+        // 姿勢が大きく変わっていれば、出題の前に視線を合わせ直す（オプション）。反応時間はその後から測る
+        if (window.gazeRegion && window.gazeRegion.maybeRecalibrate) {
+          window.gazeRegion.maybeRecalibrate(presentQuestion);
+        } else {
+          presentQuestion();
+        }
+        console.log('動画を一時停止しました');
+      } catch (error) {
+        console.error('問題表示中にエラーが発生しました:', error);
+        // エラーが発生した場合はshownフラグをリセット
+        question.shown = false;
+      }
+    }
+
+    // 未回答の問題を出したまま次の問題の時刻に来たら、次の問題は heldQuestion に預けておき、前の問題に答えて閉じたあとに出す
+    function holdNextQuestion(question) {
+      if (heldQuestion) return;
+      heldQuestion = question;
+      videoPlayer.pause();
+      if (window.questionPopup && window.questionPopup.setCollapsed) window.questionPopup.setCollapsed(false, 'hold');
+      if (questionHoldNote) questionHoldNote.style.display = 'block';
+      if (window.concentrationTracker) {
+        window.concentrationTracker.addTimestamp('question_hold', '次の問題の前に回答を待つ', {
+          questionId: activeQuestion ? activeQuestion.id : null,
+          heldQuestionId: question.id
+        });
+      }
+    }
+    // 預けていた問題があれば出す（出したら true）
+    function presentHeldQuestion() {
+      const q = heldQuestion;
+      heldQuestion = null;
+      if (questionHoldNote) questionHoldNote.style.display = 'none';
+      if (!q || q.shown || shownQuestions[q.id]) return false;
+      triggerQuestion(q);
+      return true;
+    }
+
     // 問題時刻に到達: 動画を止めて「問題を表示」ボタンだけを出す
     function showQuestionPrompt(question) {
       pendingQuestion = question;
@@ -8319,6 +8375,7 @@ function initializeVideoPlayer() {
       const explanation = document.querySelector('.question-explanation');
       if (explanation) explanation.style.display = 'none';
       if (questionBackBtn) questionBackBtn.style.display = 'none';
+      if (questionHoldNote) questionHoldNote.style.display = 'none';
       waitingMessage.style.display = 'block';
       questionDisplay.style.display = 'none';
     }
@@ -8327,6 +8384,7 @@ function initializeVideoPlayer() {
       questionBackBtn.addEventListener('click', function() {
         if (!activeQuestion || !activeQuestion.submitted) return;
         closeAnsweredQuestion('button');
+        if (presentHeldQuestion()) return; // 通り過ぎた次の問題をここで出す
         videoPlayer.play();
       });
       questionBackBtn.dataset.listenerAdded = 'true';
