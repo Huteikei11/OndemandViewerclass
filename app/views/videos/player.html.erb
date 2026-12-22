@@ -1650,6 +1650,42 @@
      押す前（ボタン待ち）は従来どおり暗い背景でクリックも止める */
   .question-popup-mode .side-panel.is-open.is-revealed { pointer-events: none; background: transparent; }
   .question-popup-mode .side-panel.is-revealed .question-section { pointer-events: auto; }
+  /* 「たたむ」: 問題文が出ている間だけ。たたむと問題欄を隠し、画面の右端に縦長のタブだけ残す（押すと元の位置・大きさで開く） */
+  .question-collapse-btn { display: none; }
+  .question-popup-mode .side-panel.is-revealed .question-collapse-btn { display: inline-block; }
+  .question-popup-mode .side-panel.is-collapsed .question-section { display: none; }
+  .question-tab { display: none; }
+  .question-popup-mode .side-panel.is-open.is-revealed.is-collapsed .question-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    position: fixed;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: auto;
+    writing-mode: vertical-rl;
+    padding: 16px 10px;
+    border: none;
+    border-radius: 10px 0 0 10px;
+    background: #ffc107;
+    color: #212529;
+    font-size: 16px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    box-shadow: -2px 2px 12px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+  }
+  .question-tab .question-tab-sub { font-size: 12px; font-weight: normal; }
+  .question-tab.is-answered { background: #d1e7dd; }
+  /* 未回答のあいだは、忘れないようゆっくり光らせる */
+  .question-tab.is-unanswered { animation: question-tab-pulse 2.4s ease-in-out infinite; }
+  @keyframes question-tab-pulse {
+    0%, 100% { box-shadow: -2px 2px 12px rgba(0, 0, 0, 0.45), 0 0 0 0 rgba(255, 193, 7, 0.9); }
+    50%      { box-shadow: -2px 2px 12px rgba(0, 0, 0, 0.45), 0 0 0 12px rgba(255, 193, 7, 0); }
+  }
+  @media (prefers-reduced-motion: reduce) { .question-tab.is-unanswered { animation: none; } }
   .question-popup-mode .question-content { overflow-y: auto; }
   @media (max-width: 900px) {
     .question-popup-mode #video-player { max-height: 80vh; }
@@ -1908,6 +1944,47 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
   const display = document.getElementById('question-display');
   if (!panel || !display) return;
   const shown = function(el) { return !!el && el.style.display !== 'none' && el.style.display !== ''; };
+  const backBtn = document.getElementById('question-back-btn');
+
+  // ---- 「たたむ」ボタンと、たたんだときに右端に残すタブ ----
+  const header = panel.querySelector('.question-section .section-header');
+  const collapseBtn = document.createElement('button');
+  collapseBtn.type = 'button';
+  collapseBtn.className = 'btn btn-sm btn-outline-secondary question-collapse-btn';
+  collapseBtn.id = 'question-collapse-btn';
+  collapseBtn.textContent = 'たたむ ▶';
+  collapseBtn.title = '問題を右端にたたんで動画を見る（もう一度開けます）';
+  if (header) header.appendChild(collapseBtn);
+  const tab = document.createElement('button');
+  tab.type = 'button';
+  tab.className = 'question-tab';
+  tab.id = 'question-tab';
+  tab.innerHTML = '<span class="question-tab-main"></span><span class="question-tab-sub">押すと開く</span>';
+  panel.appendChild(tab);
+  const answered = function() { return shown(backBtn); };
+  function currentQuestionId() {
+    try { return (typeof activeQuestion !== 'undefined' && activeQuestion) ? activeQuestion.id : null; } catch (e) { return null; }
+  }
+  function updateTab() {
+    const done = answered();
+    tab.querySelector('.question-tab-main').textContent = done ? '問題（回答済み）' : '問題（未回答）';
+    tab.classList.toggle('is-answered', done);
+    tab.classList.toggle('is-unanswered', !done);
+    tab.setAttribute('aria-label', (done ? '回答済みの問題' : '未回答の問題') + 'を開く');
+  }
+  function setCollapsed(collapse) {
+    if (collapse === panel.classList.contains('is-collapsed')) return;
+    panel.classList.toggle('is-collapsed', collapse);
+    updateTab();
+    if (window.concentrationTracker) {
+      window.concentrationTracker.addTimestamp(collapse ? 'question_collapse' : 'question_expand',
+        collapse ? '問題をたたんだ' : '問題を開いた', { questionId: currentQuestionId(), answered: answered() });
+    }
+    try { (collapse ? tab : collapseBtn).focus({ preventScroll: true }); } catch (e) {}
+  }
+  collapseBtn.addEventListener('click', function() { setCollapsed(true); });
+  tab.addEventListener('click', function() { setCollapsed(false); });
+
   function sync() {
     const open = shown(prompt) || shown(display);
     // 問題文が出ている間（回答前後とも）は動画を操作できる置き方にする
@@ -1916,6 +1993,9 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
       panel.classList.toggle('is-revealed', revealed);
       panel.setAttribute('aria-modal', revealed ? 'false' : 'true');
     }
+    // 問題を閉じた・次の問題に移ったら、たたんだ状態は解く（記録は question_close などで残る）
+    if (!revealed && panel.classList.contains('is-collapsed')) panel.classList.remove('is-collapsed');
+    updateTab();
     if (open === panel.classList.contains('is-open')) return;
     panel.classList.toggle('is-open', open);
     panel.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -1935,8 +2015,9 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
   panel.setAttribute('aria-label', '問題');
   panel.setAttribute('aria-hidden', 'true');
   const observer = new MutationObserver(sync);
-  [prompt, display].forEach(function(el) { if (el) observer.observe(el, { attributes: true, attributeFilter: ['style'] }); });
-  window.questionPopup = { sync: sync, isOpen: function() { return panel.classList.contains('is-open'); } };
+  [prompt, display, backBtn].forEach(function(el) { if (el) observer.observe(el, { attributes: true, attributeFilter: ['style'] }); });
+  window.questionPopup = { sync: sync, isOpen: function() { return panel.classList.contains('is-open'); },
+                           isCollapsed: function() { return panel.classList.contains('is-collapsed'); }, setCollapsed: setCollapsed };
   sync();
 })();
 
