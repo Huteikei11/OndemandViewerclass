@@ -5883,8 +5883,12 @@ function initializeVideoPlayer() {
       
       if (useBeacon && navigator.sendBeacon) {
         // sendBeaconを使用（ページ離脱時により確実）
+        // ブラウザがページ離脱時に送れる量には上限（Chrome は合計64KB）があり、記録を全部送ると長く見たあとでは
+        // 超えて送れなかった。まだ保存を確認できていない記録だけを、上限に収まる分だけ送る（新しい方を優先）。
+        // 収まらなかった古い分は、下の localStorage の控えから次に開いたときに送られる。
+        const beacon = this.prepareBeaconData(data);
         const formData = new FormData();
-        formData.append('session_data', JSON.stringify(data));
+        formData.append('session_data', beacon.json);
         
         // CSRF token の追加
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
@@ -5908,6 +5912,8 @@ function initializeVideoPlayer() {
       }
       
       this.saveInProgress = true;
+      // この保存に含めた最後の記録の時刻（保存が成功したら、ここまでは保存済みとみなす）
+      const sentUntilTs = this.lastEventTimestamp(data.timestampLog);
       
       // 通常のfetch使用
       console.log(`送信先URL: /videos/${videoId}/management/save_session`);
@@ -5979,6 +5985,7 @@ function initializeVideoPlayer() {
           }
           this.lastSaveTime = Date.now();
           this.lastSaveEventCount = this.timestampLog.length;
+          if (sentUntilTs > (this.lastSavedEventTs || 0)) this.lastSavedEventTs = sentUntilTs;
           localStorage.removeItem('pendingSessionData');
         } else {
           console.error('セッションデータ保存エラー:', result.error);
@@ -5993,6 +6000,39 @@ function initializeVideoPlayer() {
       });
     }
     
+    // 記録の中でいちばん新しい時刻（ミリ秒）。記録がなければ 0
+    lastEventTimestamp(log) {
+      let max = 0;
+      (log || []).forEach(e => { if (typeof e.timestamp === 'number' && e.timestamp > max) max = e.timestamp; });
+      return max;
+    }
+
+    // ページ離脱時のビーコンで送る内容。保存済みとわかっている記録より後の分だけにし、上限（48KB）に収める。
+    // 同じ時刻の記録も念のため含める（サーバーは時刻と種類が同じ記録を二重に入れない）
+    prepareBeaconData(data) {
+      const LIMIT_BYTES = 48 * 1024; // 視線データや一時停止の通知のビーコンと合わせても64KBを超えないように
+      const since = this.lastSavedEventTs || 0;
+      const all = data.timestampLog || [];
+      let entries = since > 0 ? all.filter(e => typeof e.timestamp !== 'number' || e.timestamp >= since) : all.slice();
+      const build = (list) => JSON.stringify({
+        ...data,
+        sessionInfo: { ...data.sessionInfo, pageEventCount: all.length },
+        timestampLog: list
+      });
+      const bytes = (str) => {
+        try { return new Blob([str]).size; } catch (e) { return str.length * 3; }
+      };
+      let json = build(entries);
+      let trimmed = false;
+      while (entries.length > 1 && bytes(json) > LIMIT_BYTES) {
+        entries = entries.slice(Math.max(1, Math.floor(entries.length / 4))); // 古い方から4分の1ずつ外す
+        json = build(entries);
+        trimmed = true;
+      }
+      if (trimmed) console.warn('[保存] 離脱時の送信を上限に収めるため、古い記録を外しました（控えから次回送ります）:', entries.length);
+      return { json: json, count: entries.length, trimmed: trimmed };
+    }
+
     // 再開分の上乗せ（elapsedOffset）を外し、このページの記録を0秒起点にそろえる
     rebaseElapsedToZero() {
       const offset = this.elapsedOffset || 0;
@@ -6040,6 +6080,7 @@ function initializeVideoPlayer() {
       this.calibPausedMs = 0;
       this.calibClockStart = null;
       this.pendingResumeVideoTime = 0;
+      this.lastSavedEventTs = 0;
       this.lastVideoTime = 0;
       this.videoState = 'stopped';
       this.lastPlaybackRate = 1.0;

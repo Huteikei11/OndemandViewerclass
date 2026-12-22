@@ -813,7 +813,7 @@ class VideoManagementController < ApplicationController
         update_attrs = {
           session_end_time: Time.at(session_info["endTime"] / 1000),
           final_score: session_data["finalScore"],
-          total_events: timestamp_log.length,
+          total_events: page_event_count(session_info, timestamp_log),
           session_data: updated_session_data
         }
 
@@ -838,7 +838,7 @@ class VideoManagementController < ApplicationController
         # セッションがまだ進行中の場合、最後の動画時刻と経過時間を更新
         if timestamp_log.any?
           resume_time, resume_elapsed = SessionEventKeys.resume_point(timestamp_log)
-          update_attrs = { total_events: timestamp_log.length }
+          update_attrs = { total_events: page_event_count(session_info, timestamp_log) }
           update_attrs[:is_active] = true if learning_session.has_attribute?(:is_active)
 
           # last_video_time カラムが存在する場合のみ設定
@@ -2285,6 +2285,13 @@ class VideoManagementController < ApplicationController
   end
 
   private
+
+  # このページの記録の件数。離脱時のビーコンはまだ保存していない分だけを送るので、
+  # ページ全体の件数（pageEventCount）が付いていればそれを使う（total_events の意味を変えないため）
+  def page_event_count(session_info, timestamp_log)
+    count = session_info.is_a?(Hash) ? session_info["pageEventCount"] : nil
+    count.is_a?(Integer) && count >= timestamp_log.length ? count : timestamp_log.length
+  end
 
   def set_video
     @video = Video.find(params[:video_id]) if params[:video_id]
