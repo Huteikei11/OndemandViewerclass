@@ -1645,10 +1645,10 @@
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
   }
   .question-popup-mode .question-section .section-header { border-radius: 8px 8px 0 0; }
-  /* 「問題を表示」を押したあと（問題文が出ている間）は、見た目（位置・大きさ・暗い背景）はそのままで、
-     暗い背景のクリックだけ下の動画に通す。問題の枠の外なら再生バー（再生・シーク）を操作できる。
-     押す前（ボタン待ち）は従来どおりクリックも止める */
-  .question-popup-mode .side-panel.is-open.is-revealed { pointer-events: none; }
+  /* 「問題を表示」を押したあと（問題文が出ている間）は、問題の位置・大きさはそのままで暗い背景を外し、
+     背景のクリックは下の動画に通す。問題の枠の外なら動画が見え、再生バー（再生・シーク）を操作できる。
+     押す前（ボタン待ち）は従来どおり暗い背景でクリックも止める */
+  .question-popup-mode .side-panel.is-open.is-revealed { pointer-events: none; background: transparent; }
   .question-popup-mode .side-panel.is-revealed .question-section { pointer-events: auto; }
   .question-popup-mode .question-content { overflow-y: auto; }
   @media (max-width: 900px) {
