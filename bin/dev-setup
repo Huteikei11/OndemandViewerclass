@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# 手元（WSL）で試すための準備をまとめて行う。手順は LOCAL_TEST.md を参照。
+#
+#   bin/dev-setup          … gem を入れ、開発用DBを作る／最新にし、テスト用データを入れる
+#   bin/dev-setup --reset  … 開発用DBを消して作り直してから、テスト用データを入れる
+#
+# 本番（Render）では使わない。RAILS_ENV が development 以外なら止まる。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export RAILS_ENV="${RAILS_ENV:-development}"
+if [ "$RAILS_ENV" != "development" ]; then
+  echo "bin/dev-setup は開発環境専用です（いまは RAILS_ENV=$RAILS_ENV）。" >&2
+  exit 1
+fi
+
+echo "== gem を確認・インストール =="
+bundle check >/dev/null 2>&1 || bundle install
+
+if [ "${1:-}" = "--reset" ]; then
+  echo "== 開発用DBを作り直し =="
+  bin/rails dev:reset
+else
+  echo "== 開発用DBを作成／マイグレーション =="
+  bin/rails db:prepare
+  echo "== テスト用データを入れる =="
+  bin/rails dev:seed
+fi
+
+echo
+echo "準備ができました。サーバーは次のコマンドで起動します:"
+echo "  bin/rails server"
+echo "WindowsのChromeで http://localhost:3000 を開いてください。"
