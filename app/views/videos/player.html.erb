@@ -1965,7 +1965,7 @@ const QUESTION_POPUP = <%= @video.question_popup? ? 'true' : 'false' %>;
   panel.appendChild(tab);
   const answered = function() { return shown(backBtn); };
   function currentQuestionId() {
-    try { return (typeof activeQuestion !== 'undefined' && activeQuestion) ? activeQuestion.id : null; } catch (e) { return null; }
+    try { return typeof window.getActiveQuestionId === 'function' ? window.getActiveQuestionId() : null; } catch (e) { return null; }
   }
   function updateTab() {
     const done = answered();
@@ -7548,6 +7548,8 @@ function initializeVideoPlayer() {
   })();
 
   let activeQuestion = null;
+  // 問題ポップアップ（別の script）から、いま出している問題の番号を読めるようにする
+  window.getActiveQuestionId = function() { return activeQuestion ? activeQuestion.id : null; };
   let questionCloseTimer = null; // 問題を閉じるタイマーID（回答の送信に失敗したときだけ使う）
   let heldQuestion = null; // 未回答の問題を出している間に時刻が来て、後で出す次の問題
   let questionAnsweredAt = null; // 回答結果を表示した時刻（「動画に戻る」までの時間の記録用）
