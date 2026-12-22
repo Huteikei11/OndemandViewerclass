@@ -2204,6 +2204,7 @@ class VideoManagementController < ApplicationController
     "question_display" => "問題表示",
     "question_reveal"  => "「問題を表示」押下",
     "answer_submit"    => "回答送信",
+    "question_close"   => "動画に戻る",
     "question_gaze"    => "問題パネルを見た",
     "gaze_recalibration" => "再キャリブレーション",
     "gaze_display_change" => "表示の変化（全画面の解除など）",
