@@ -114,12 +114,17 @@ class LearningSession < ApplicationRecord
     timestamp_events.where("event_type LIKE '%interaction%'")
   end
 
+  # スキップの記録（ブラウザは video_skip で記録する。古い記録の video_seek も数える）
+  SKIP_EVENT_SQL = "(event_type LIKE '%skip%' OR event_type LIKE '%seek%')".freeze
+
   # 動画操作統計
+  # 前進/後退スキップ回数は、以前は event_type に seek を含むものだけを数えていたため、
+  # 実際の記録（video_skip）が数えられず常に0だった。記録の内容は変えず、数え方だけを直す
   def video_operation_stats
     {
       pause_count: timestamp_events.where("event_type LIKE '%pause%'").count,
-      forward_seek_count: timestamp_events.where("event_type LIKE '%seek%' AND description LIKE '%前進%' OR description LIKE '%進む%' OR description LIKE '%早送り%'").count,
-      backward_seek_count: timestamp_events.where("event_type LIKE '%seek%' AND description LIKE '%後退%' OR description LIKE '%戻る%' OR description LIKE '%巻き戻し%'").count,
+      forward_seek_count: timestamp_events.where("#{SKIP_EVENT_SQL} AND (description LIKE '%前進%' OR description LIKE '%進む%' OR description LIKE '%早送り%')").count,
+      backward_seek_count: timestamp_events.where("#{SKIP_EVENT_SQL} AND (description LIKE '%後退%' OR description LIKE '%戻る%' OR description LIKE '%巻き戻し%')").count,
       playback_rate_change_count: timestamp_events.where("event_type LIKE '%playback%' OR event_type LIKE '%speed%' OR description LIKE '%再生速度%'").count
     }
   end

@@ -6193,6 +6193,16 @@ function initializeVideoPlayer() {
         });
       }
 
+      // 動画の読み込みが早く、続きの位置への自動シークが記録係の準備より先に終わっていたときは、
+      // その位置をスキップ判定の起点にする（0秒のままだと、次のシークが「0秒から」の前進スキップとして記録される）
+      if (this.videoElement.currentTime > 0 && !this.pendingResumeVideoTime) {
+        this.lastVideoTime = this.videoElement.currentTime;
+        const doneTarget = parseFloat(this.videoElement.dataset.autoSeekTarget);
+        if (isFinite(doneTarget) && Math.abs(this.videoElement.currentTime - doneTarget) < 1) {
+          delete this.videoElement.dataset.autoSeekTarget; // 自動シークはもう終わっている
+        }
+      }
+
       // 最初のキャリブレーション画面は記録係ができる前に開くので、ここで開いているか見て経過時間を止める
       try {
         if (window.gazeRegion && typeof window.gazeRegion.isCalibrating === 'function' && window.gazeRegion.isCalibrating()) {
