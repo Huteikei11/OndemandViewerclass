@@ -495,6 +495,8 @@
           </div>
           
           <div class="result-message" id="result-message" style="display: none;"></div>
+          <!-- 回答後は結果と解説を出したまま待ち、押したら問題を閉じて再生を続ける -->
+          <button type="button" class="btn btn-success mt-2 question-back-btn" id="question-back-btn" style="display: none;">動画に戻る</button>
         </div>
       </div>
     </div>
@@ -7449,7 +7451,9 @@ function initializeVideoPlayer() {
   })();
 
   let activeQuestion = null;
-  let questionCloseTimer = null; // 問題を閉じるタイマーID
+  let questionCloseTimer = null; // 問題を閉じるタイマーID（回答の送信に失敗したときだけ使う）
+  let questionAnsweredAt = null; // 回答結果を表示した時刻（「動画に戻る」までの時間の記録用）
+  const questionBackBtn = document.getElementById('question-back-btn');
   let videoCheckInterval;
   let questionIndicatorTimeout;
   let questionStartTime = null; // 質問表示開始時間を記録
@@ -7683,6 +7687,11 @@ function initializeVideoPlayer() {
         videoPlayer.pause();
         return;
       }
+      // 回答済みの問題を出したまま動画側で再生したら、「動画に戻る」と同じく問題を閉じる
+      // （開いたままだと次の問題が出なくなるため）
+      if (activeQuestion && activeQuestion.submitted) {
+        closeAnsweredQuestion('video_play');
+      }
       checkVideoTime(); // 即座にチェック（再入防止フラグで保護されている）
     });
     
@@ -7827,6 +7836,14 @@ function initializeVideoPlayer() {
             continue;
           }
           
+          // 回答済みの問題を出したまま再生していて次の問題の時刻に来たら、前の問題を閉じてから次を出す
+          if (activeQuestion && activeQuestion.submitted && pendingQuestion === null &&
+              !videoPlayer.paused &&
+              currentTime >= question.time_position &&
+              currentTime <= question.time_position + 2.0) {
+            closeAnsweredQuestion('next_question');
+          }
+
           if (currentTime >= question.time_position && 
               currentTime <= question.time_position + 2.0 && 
               activeQuestion === null &&
@@ -8053,6 +8070,8 @@ function initializeVideoPlayer() {
         // Reset previous result message
         resultMessage.style.display = 'none';
         resultMessage.className = 'result-message';
+        if (questionBackBtn) questionBackBtn.style.display = 'none';
+        questionAnsweredAt = null;
         
         // Show appropriate form based on question type
         trueFalseForm.style.display = 'none';
@@ -8181,6 +8200,47 @@ function initializeVideoPlayer() {
       console.log('記述問題の送信ボタンのイベントリスナーを登録しました');
     }
     
+    // 回答済みの問題を閉じる。via: 'button'（「動画に戻る」）/ 'video_play'（動画側で再生）/ 'next_question'
+    function closeAnsweredQuestion(via) {
+      const q = activeQuestion;
+      if (!q || !q.submitted) return;
+      if (window.concentrationTracker) {
+        window.concentrationTracker.addTimestamp('question_close', via === 'button' ? '動画に戻る' : (via === 'next_question' ? '問題を閉じた（次の問題）' : '問題を閉じた（再生）'), {
+          questionId: q.id,
+          via: via,
+          // 回答結果を表示してから閉じるまで（解説を読んでいた時間の目安）
+          afterAnswerMs: questionAnsweredAt ? Date.now() - questionAnsweredAt : null
+        });
+      }
+      if (questionCloseTimer) { clearTimeout(questionCloseTimer); questionCloseTimer = null; }
+      activeQuestion = null;
+      questionAnsweredAt = null;
+      lastQuestionCloseTime = Date.now(); // 問題を閉じた時刻を記録
+
+      // ConcentrationTrackerのタイミング変数もリセット
+      if (window.concentrationTracker) {
+        window.concentrationTracker.questionDisplayTime = null;
+        window.concentrationTracker.responseStartTime = null;
+        window.concentrationTracker.responseProcessed = false;
+      }
+
+      resultMessage.style.display = 'none';
+      const explanation = document.querySelector('.question-explanation');
+      if (explanation) explanation.style.display = 'none';
+      if (questionBackBtn) questionBackBtn.style.display = 'none';
+      waitingMessage.style.display = 'block';
+      questionDisplay.style.display = 'none';
+    }
+
+    if (questionBackBtn && !questionBackBtn.dataset.listenerAdded) {
+      questionBackBtn.addEventListener('click', function() {
+        if (!activeQuestion || !activeQuestion.submitted) return;
+        closeAnsweredQuestion('button');
+        videoPlayer.play();
+      });
+      questionBackBtn.dataset.listenerAdded = 'true';
+    }
+
     function submitAnswer(userAnswer, optionId) {
       console.log('submitAnswer開始:', { userAnswer, optionId, activeQuestion });
       
@@ -8371,38 +8431,12 @@ function initializeVideoPlayer() {
           currentQuestion.submitting = false;
         }
         
-        // 解説がある場合は表示時間を延長（5秒）、ない場合は3秒
-        const delayTime = data.explanation ? 5000 : 3000;
-        console.log(`問題表示を${delayTime}ms後に閉じます`);
-        
-        // Reset active question after delay and resume video
-        questionCloseTimer = setTimeout(() => {
-          console.log('✅ questionCloseTimer実行: 問題を閉じます');
-          questionCloseTimer = null;
-          console.log('activeQuestionをnullに設定します。現在:', activeQuestion);
-          activeQuestion = null;
-          lastQuestionCloseTime = Date.now(); // 問題を閉じた時刻を記録
-          
-          // ConcentrationTrackerのタイミング変数もリセット
-          if (window.concentrationTracker) {
-            window.concentrationTracker.questionDisplayTime = null;
-            window.concentrationTracker.responseStartTime = null;
-            window.concentrationTracker.responseProcessed = false;
-          }
-          
-          // 問題表示と結果メッセージを非表示にする
-          resultMessage.style.display = 'none';
-          
-          // 解説も非表示にする
-          const explanation = document.querySelector('.question-explanation');
-          if (explanation) {
-            explanation.style.display = 'none';
-          }
-          
-          waitingMessage.style.display = 'block';
-          questionDisplay.style.display = 'none';
-          videoPlayer.play();
-        }, delayTime);
+        // 結果と解説は出したままにして、「動画に戻る」を押したら閉じて再生を続ける（自動では閉じない）
+        questionAnsweredAt = Date.now();
+        if (questionBackBtn) {
+          questionBackBtn.style.display = 'inline-block';
+          try { questionBackBtn.focus({ preventScroll: true }); } catch (e) {}
+        }
       })
       .catch(error => {
         console.error('Error:', error);
